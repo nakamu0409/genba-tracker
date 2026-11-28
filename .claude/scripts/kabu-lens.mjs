@@ -4311,11 +4311,11 @@ async function main() {
   const save = !args.includes('--no-save')
   const evalAt = args.indexOf('--evaluate')
   if (evalAt >= 0) return evaluateFile(args[evalAt + 1])
-  if (args.includes('--ipo')) {
+  if (args.includes('--ipo') && !args.includes('--order-plan')) {
     try { console.log(JSON.stringify({ source: '楽天証券 IPO（現在取扱中）', ...parseRakutenIpo(await fetchText('https://www.rakuten-sec.co.jp/web/domestic/ipo/')) }, null, 2)) } catch (e) { console.log(JSON.stringify({ error: e.message })) }
     return
   }
-  if (args.includes('--bunbai')) {
+  if (args.includes('--bunbai') && !args.includes('--order-plan')) {
     // 立会外分売：楽天の申込受付中と今後の予定（毎晩の記録用。買う決まりではない）
     console.log(JSON.stringify(await fetchBunbai(), null, 2))
     return
