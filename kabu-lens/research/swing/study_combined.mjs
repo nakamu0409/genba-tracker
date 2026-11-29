@@ -539,6 +539,7 @@ function run(P) {
       }[P.order || 'score']
       list.sort((a, b) => keyOf(a) - keyOf(b))
       if (P.maxPBR) list = list.filter(s => { const v = pbrOf(s); return v !== null && v < P.maxPBR })
+      if (P.maxPBRSoft) list = list.filter(s => { const v = pbrOf(s); return v === null || v < P.maxPBRSoft }) // 11/29：PBR が分からない（2024-08より前）候補は残す
       if (P.pbrFirst) list.sort((a, b) => (pbrOf(a) ?? 99) - (pbrOf(b) ?? 99))
       if (P.evFirst) list.sort((a, b) => recentEv(b) - recentEv(a))
       if (P.streakFirst) list.sort((a, b) => streakOf(b) - streakOf(a))
