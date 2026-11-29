@@ -559,6 +559,8 @@ function run(P) {
       if (P.shortMax) list = list.filter(s => shortAt(s.code, d) < P.shortMax)
       // marginMin：信用倍率（買い残÷売り残、金曜の値を3営業日あとから使う）が marginMin 以下の株はスイングで買わない（売り残0・データ無しは買う。../supply_margin.json が要る）
       if (P.marginMin) list = list.filter(s => { const r = marginAt(s.code, d); return r === null || r > P.marginMin })
+      // marginMax（11/29 本人の問い：信用買いの多さ）：信用倍率が marginMax 以上（買い残が売り残の何倍もある＝あとで売りが出やすい）の株はスイングで買わない
+      if (P.marginMax) list = list.filter(s => { const r = marginAt(s.code, d); return r === null || r < P.marginMax })
       if (P.lowFirst) list.sort((a, b) => (stocks[a.code].bars[a.i].c < P.lowFirst ? 0 : 1) - (stocks[b.code].bars[b.i].c < P.lowFirst ? 0 : 1))
       // 損切りを遠くする（2×ATR → 2×ATR×stopWiden。終値からの距離を広げる）
       if (P.stopWiden) list = list.map(s => ({ ...s, stop: s.close - (s.close - s.stop) * P.stopWiden }))
