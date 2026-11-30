@@ -390,7 +390,9 @@ function run(P) {
         // bbLimit（11/25）：自社株買いだけ寄指の上限を変える（例 1.03＝終値×1.03まで）
         // bbLimitBig・bbLimitAt（11/27 本人の考え：回数による）：資金が bbLimitAt 円以上になったら自社株買いの寄指を bbLimitBig に
         const bbL = P.bbLimitBig && equityPrev >= (P.bbLimitAt || Infinity) ? P.bbLimitBig : P.bbLimit
-        const lim = e.kind === 'buyback' && bbL ? e.close * bbL : P.evLimit ? e.close * P.evLimit : e.limit
+        // bbLimitHot（11/30 本人と試す）：小さめの会社の大きい自社株買い（割合2%以上・売買代金3億円未満）だけ寄指の上限を変える（例 1.08）
+        const isHot = P.bbLimitHot && e.kind === 'buyback' && (BBD[`${e.code}|${e.date}|${e.time}`]?.pct ?? 0) >= 2 && stocks[e.code].turn[e.i] < 3e8
+        const lim = isHot ? e.close * P.bbLimitHot : e.kind === 'buyback' && bbL ? e.close * bbL : P.evLimit ? e.close * P.evLimit : e.limit
         if (!x || x.b.h === x.b.l || (x.b.o > lim && !(P.evPts !== undefined && e.kind === 'buyback'))) continue
         if (P.evMinGap !== undefined && e.kind !== 'split' && x.b.o < e.close * (1 + P.evMinGap / 100)) continue
         // evPts（11/28）：自社株買いを発表の夜の PTS で買う（終値×(1+evPts%) で必ず買えたとみる。寄指の上限は見ない）。売りは翌日の引け
