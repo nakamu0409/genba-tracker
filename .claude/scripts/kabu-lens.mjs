@@ -3427,6 +3427,7 @@ export function paperStep(prev, { date, stocks = {}, cands = [], buybacks = [], 
     const posPct0 = p.evPosPct ? p.evPosPct : p.maxPosPct
     let need = 0
     let n0 = 0
+    let minLot = Infinity
     for (const b of buybacks) {
       if (b.kind !== 'buyback' || n0 >= (p.bbMax ?? 2)) continue
       // 11/27〜 bbPurpose：目的が株主還元かM&Aなら良い条件1つでも買う（本番と同じ）
@@ -3435,9 +3436,13 @@ export function paperStep(prev, { date, stocks = {}, cands = [], buybacks = [], 
       const s0 = stocks[b.code]
       const turnCap0 = p.evTurnCap && s0?.turnover > 0 ? s0.turnover * p.evTurnCap / 100 : Infinity
       need += Math.min(equity0 * posPct0 / 100, turnCap0)
+      const pc0 = s0?.ctx?.prevClose
+      if (pc0 > 0) minLot = Math.min(minLot, pc0 * (1 + (p.bbOnlyGapPct ?? p.bbGapPct ?? 2) / 100) * 100)
       n0++
     }
-    const sell = pickSwingToSell(st.positions, st.cash, need)
+    let sell = pickSwingToSell(st.positions, st.cash, need)
+    // 11/30（本番と同じ）：売っても自社株買いが100株も買えないなら、売る意味がないので売らない
+    if (sell.length && Number.isFinite(minLot) && st.cash + sell.reduce((a, x) => a + x.last * x.qty, 0) < minLot) sell = []
     for (const x of sell) close(x, x.last * (1 - (p.swSellPtsCost ?? 0.3) / 100), '企業の行動のために前の夜のPTSで売る')
     if (sell.length) {
       st.positions = st.positions.filter(x => !sell.includes(x))

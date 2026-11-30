@@ -975,6 +975,12 @@ describe('練習口座（シミュレーション）', () => {
     expect(sold.reason).toMatch(/PTS/)
     expect(sold.exit).toBe(Math.round(990 * 0.997 * 10) / 10) // 前の日の終値から0.3%不利。今日の目標到達は数えない
     expect(r.opened.some(x => x.code === '1111')).toBe(true)
+    // 11/30：売っても100株も買えない（1株 10,000円 × 1.02 × 100株 ＞ 現金5万＋売った約20万）なら売らない
+    const st2 = paperNew({ capital: 300000, swSellForEv: true, bbSizeRule: false, evPosPct: 50, maxPosPct: 50 })
+    st2.cash = 50000
+    st2.positions = [{ track: 'swing', code: '2222', name: 'S', entryDate: '2026-11-10', entry: 1000, qty: 200, last: 990, held: 5, stop: 900, target: 1300 }]
+    const r2 = paperStep(st2, { date: '2026-11-20', stocks: { 1111: { name: 'A', turnover: 5e10, bars: flat(540, 6, 10000, 10100, 9950, 10050), ctx: { prevClose: 10000 } }, 2222: { name: 'S', bars: flat(540, 6, 1000, 1010, 995, 1005) } }, buybacks: [{ code: '1111', name: 'A', kind: 'buyback', score: 2 }] })
+    expect(r2.trades.some(t => /PTS/.test(t.reason || ''))).toBe(false)
   })
   it('もしもの試算：保存した入力（five ＋ 5分足以外）から作り直すと、もとの練習口座と同じ結果になり、別の決まりでも動かせる', () => {
     const cands = [{ code: '1111', name: 'A', date: '2026-11-18', pass: true, close: 1000, stop: 950, target: 1150, score: 80 }]
