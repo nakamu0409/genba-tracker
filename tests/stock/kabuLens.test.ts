@@ -1603,6 +1603,16 @@ describe('orderPlan（夜の注文票の計算。11/25）', () => {
     expect(r.pts_sells[0].price).toBe(940)
     expect(r.events[0].qty).toBe(200) // 現金 5万＋9.5万＋11万＝25.5万 → 200株
   })
+  it('売っても自社株買いが買えないなら、PTSで売らない（11/30）', () => {
+    const small = { ...cn, cash: 1000 }
+    const trades = [{ id: 'p1', code: '7777', name: 'G', status: 'open', style: 'swing', date: '2026-11-01', entry: 1000, last: 950, qty: 100 }]
+    const events = [{ code: '5555', name: 'E', kind: 'buyback', limit: 5000, skip: false, turnover_avg: 1e8, close_date: today, why: [] }]
+    const r = orderPlan({ cash: small, settings: {}, trades, events, scan: null, earnings: {}, today })
+    expect(r.pts_sells).toEqual([])
+    expect(r.events).toEqual([])
+    expect(r.events_dropped[0].why).toBe('現金が足りず100株も買えない')
+    expect(r.cash_left).toBe(1000)
+  })
 })
 
 describe('expectCheck（本番が検証の範囲に入っているか。11/25）', () => {

@@ -3328,21 +3328,32 @@ export function orderPlan({ cash: cn, settings = {}, trades = [], events = [], s
   // 自社株買いの現金が足りなければ、含み益の小さいスイングを今夜のPTSで売る（3a'）
   const need = evRows.filter(r => r.kind === 'buyback').reduce((a, r) => a + evCap(r), 0)
   const swPos = trades.filter(t => t.status === 'open' && t.style === 'swing' && !t.frozen && t.date !== today).map(t => ({ ...t, track: 'swing' }))
-  const sells = pickSwingToSell(swPos, cash, need).map(t => {
+  const cash0 = cash, room0 = room
+  let sells = pickSwingToSell(swPos, cash, need).map(t => {
     cash += t.last * t.qty
     room += riskOf.get(t.id) || 0
     return { id: t.id, code: t.code, name: t.name, qty: t.qty, last: t.last, price: tickFloor(t.last * 0.99), gain_pct: round((t.last / t.entry - 1) * 100, 1) }
   })
-  const evOrders = []
-  const evDropped = []
-  for (const r of evRows) {
-    if (evOrders.length >= maxBuys) { evDropped.push({ code: r.code, name: r.name, why: '1日の買いの回数の上限' }); continue }
-    const qty = ok(r.limit) && r.limit > 0 ? lot(Math.min(evCap(r), cash) / r.limit) : 0
-    if (qty < 100) { evDropped.push({ code: r.code, name: r.name, why: cash < r.limit * 100 ? '現金が足りず100株も買えない' : '100株では上限を超える' }); continue }
-    cash -= r.limit * qty
-    const o = { code: r.code, name: r.name, kind: r.kind, qty, limit: r.limit, small_hot: !!r.small_hot, small_company: !!r.small_company, score: r.score ?? null, why: r.why || [], cost: Math.round(r.limit * qty), ...(r.kind === 'order' ? { order_monthly: !!r.order_monthly, order_amount_oku: r.order_amount_oku ?? null, order_sales_pct: r.order_sales_pct ?? null } : {}) }
-    if (r.kind === 'split') { const risk = Math.round(r.limit * 0.08 * qty); room -= risk; o.split_risk = risk }
-    evOrders.push(o)
+  const placeEvents = () => {
+    const orders = [], dropped = []
+    for (const r of evRows) {
+      if (orders.length >= maxBuys) { dropped.push({ code: r.code, name: r.name, why: '1日の買いの回数の上限' }); continue }
+      const qty = ok(r.limit) && r.limit > 0 ? lot(Math.min(evCap(r), cash) / r.limit) : 0
+      if (qty < 100) { dropped.push({ code: r.code, name: r.name, why: cash < r.limit * 100 ? '現金が足りず100株も買えない' : '100株では上限を超える' }); continue }
+      cash -= r.limit * qty
+      const o = { code: r.code, name: r.name, kind: r.kind, qty, limit: r.limit, small_hot: !!r.small_hot, small_company: !!r.small_company, score: r.score ?? null, why: r.why || [], cost: Math.round(r.limit * qty), ...(r.kind === 'order' ? { order_monthly: !!r.order_monthly, order_amount_oku: r.order_amount_oku ?? null, order_sales_pct: r.order_sales_pct ?? null } : {}) }
+      if (r.kind === 'split') { const risk = Math.round(r.limit * 0.08 * qty); room -= risk; o.split_risk = risk }
+      orders.push(o)
+    }
+    return [orders, dropped]
+  }
+  let [evOrders, evDropped] = placeEvents()
+  // 11/30：PTS で売っても自社株買いが1件も入らないなら、売る意味がないので売らない
+  if (sells.length && !evOrders.some(o => o.kind === 'buyback')) {
+    sells = []
+    cash = cash0
+    room = room0
+    ;[evOrders, evDropped] = placeEvents()
   }
   const evSkipped = (events || []).filter(r => r.skip).map(r => ({ code: r.code, name: r.name, why: (r.why || []).slice(-1)[0] || '' }))
   // スイング（3・3b）
@@ -4632,7 +4643,7 @@ async function main() {
         r.small_hot = !r.skip && isSmallHotBuyback(r.size_pct, r.turnover_avg)
         if (r.purpose) r.why = [...(r.why || []), PL[r.purpose] + (r.amount_oku ? `・総額 約${r.amount_oku}億円` : '')]
         if (r.small_hot) r.why = [...(r.why || []), '小さめの会社の大きい自社株買い（先に買う）']
-        r.sell = '同じ日の引成'
+        r.sell = '同じ日の大引けで売り（楽天の「引け」の成行は11:30より後に出す。朝に出すと前場の引け（11:30）で売れてしまう）'
       } else if (r.kind === 'yutai_end') {
         r.skip = true
         r.record_only = true
@@ -4642,7 +4653,7 @@ async function main() {
       } else if (r.kind === 'divup') {
         r.skip = false
         r.expect_pct = 0.48
-        r.sell = '同じ日の引成'
+        r.sell = '同じ日の大引けで売り（引成は11:30より後に出す）'
       } else if (r.kind === 'order') {
         // 受注（11/25 本人と決定）：いつもの銘柄（売買代金1億円以上）だけ。検証どおり寄指は終値×1.02
         r.skip = false
@@ -4665,7 +4676,7 @@ async function main() {
           r.why = [...(r.why || []), r.order_amount_oku ? `受注 約${r.order_amount_oku}億円` : '受注金額は書いていない', ...(note ? [note] : [])]
         }
         r.expect_pct = 0.36
-        r.sell = '同じ日の引成'
+        r.sell = '同じ日の大引けで売り（引成は11:30より後に出す）'
       } else {
         r.skip = false
         r.expect_pct = 0.85
