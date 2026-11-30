@@ -3322,7 +3322,9 @@ export function orderPlan({ cash: cn, settings = {}, trades = [], events = [], s
   }
   if (bunbai?.error) stale.push(`立会外分売を確認できず（${bunbai.error}）`)
   // 企業の行動（3a）
-  const evRows = (events || []).filter(r => !r.skip && !held.has(String(r.code)) && !/訂正/.test(r.title || ''))
+  // 11/30 本人と試す（12/15 に見直す）：小さめの会社の大きい自社株買いは、寄指の上限を settings.bbLimitHot（例 1.08）倍に（10年の口座全体で3つの期間とも良い。偶然でも出る範囲）
+  const hotL = Number(settings.bbLimitHot) || 0
+  const evRows = (events || []).filter(r => !r.skip && !held.has(String(r.code)) && !/訂正/.test(r.title || '')).map(r => hotL && r.kind === 'buyback' && r.small_hot && ok(r.close) ? { ...r, limit: tickFloor(r.close * hotL), limit_note: `小さめの会社の大きい自社株買いは終値×${hotL}（12/15 まで試し）` } : r)
   for (const r of evRows) if (r.close_date && r.close_date !== today) stale.push(`企業の行動 ${r.name}（${r.code}）の終値が ${r.close_date} の分（今日の分でない）。寄指の値段は今日の終値で出し直す（自社株買い×1.03、ほかは×1.02）`)
   const evCap = r => Math.min(posCap, ok(r.turnover_avg) ? r.turnover_avg * 0.015 : posCap)
   // 自社株買いの現金が足りなければ、含み益の小さいスイングを今夜のPTSで売る（3a'）
@@ -3341,7 +3343,7 @@ export function orderPlan({ cash: cn, settings = {}, trades = [], events = [], s
       const qty = ok(r.limit) && r.limit > 0 ? lot(Math.min(evCap(r), cash) / r.limit) : 0
       if (qty < 100) { dropped.push({ code: r.code, name: r.name, why: cash < r.limit * 100 ? '現金が足りず100株も買えない' : '100株では上限を超える' }); continue }
       cash -= r.limit * qty
-      const o = { code: r.code, name: r.name, kind: r.kind, qty, limit: r.limit, small_hot: !!r.small_hot, small_company: !!r.small_company, score: r.score ?? null, why: r.why || [], cost: Math.round(r.limit * qty), ...(r.kind === 'order' ? { order_monthly: !!r.order_monthly, order_amount_oku: r.order_amount_oku ?? null, order_sales_pct: r.order_sales_pct ?? null } : {}) }
+      const o = { code: r.code, name: r.name, kind: r.kind, qty, limit: r.limit, ...(r.limit_note ? { limit_note: r.limit_note } : {}), small_hot: !!r.small_hot, small_company: !!r.small_company, score: r.score ?? null, why: r.why || [], cost: Math.round(r.limit * qty), ...(r.kind === 'order' ? { order_monthly: !!r.order_monthly, order_amount_oku: r.order_amount_oku ?? null, order_sales_pct: r.order_sales_pct ?? null } : {}) }
       if (r.kind === 'split') { const risk = Math.round(r.limit * 0.08 * qty); room -= risk; o.split_risk = risk }
       orders.push(o)
     }
@@ -3582,7 +3584,9 @@ export function paperStep(prev, { date, stocks = {}, cands = [], buybacks = [], 
     const bars = s?.bars
     if (!bars?.length || bars[0].m > 545 || !(s.ctx?.prevClose > 0)) continue
     // bbOnlyGapPct（11/25）：自社株買いだけ寄指の上限を変える（本番は3）
-    const limit = tickFloor(s.ctx.prevClose * (1 + (isPead ? (p.peadGapMax ?? 15) : b.kind === 'buyback' && p.bbOnlyGapPct ? p.bbOnlyGapPct : (p.bbGapPct ?? 2)) / 100))
+    // bbLimitHot（11/30〜 本番と同じ試し）：取得の割合2%以上・売買代金3億円未満の自社株買いは寄指の上限を ×bbLimitHot
+    const hotB = p.bbLimitHot && b.kind === 'buyback' && (b.pct ?? 0) >= 2 && (s?.turnover ?? Infinity) < 3e8
+    const limit = hotB ? tickFloor(s.ctx.prevClose * p.bbLimitHot) : tickFloor(s.ctx.prevClose * (1 + (isPead ? (p.peadGapMax ?? 15) : b.kind === 'buyback' && p.bbOnlyGapPct ? p.bbOnlyGapPct : (p.bbGapPct ?? 2)) / 100))
     const o = bars[0].o
     if (!(o > 0) || o > limit || bars.every(x => x.h === x.l)) continue
     if (isPead && p.peadGapMin !== null && o < s.ctx.prevClose * (1 + (p.peadGapMin ?? 0) / 100)) continue

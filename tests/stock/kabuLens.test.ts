@@ -1609,6 +1609,15 @@ describe('orderPlan（夜の注文票の計算。11/25）', () => {
     expect(r.pts_sells[0].price).toBe(940)
     expect(r.events[0].qty).toBe(200) // 現金 5万＋9.5万＋11万＝25.5万 → 200株
   })
+  it('小さめの会社の大きい自社株買いは settings.bbLimitHot 倍まで寄指（11/30〜 試し）', () => {
+    const events = [{ code: '5555', name: 'E', kind: 'buyback', close: 320, limit: 332, small_hot: true, skip: false, turnover_avg: 1e8, close_date: today, why: [] }, { code: '6666', name: 'F', kind: 'buyback', close: 100, limit: 104, small_hot: false, skip: false, turnover_avg: 1e9, close_date: today, why: [] }]
+    const r = orderPlan({ cash: cn, settings: { bbLimitHot: 1.08 }, trades: [], events, scan: null, earnings: {}, today })
+    expect(r.events.find(e => e.code === '5555').limit).toBe(345)
+    expect(r.events.find(e => e.code === '5555').limit_note).toMatch(/1.08/)
+    expect(r.events.find(e => e.code === '6666').limit).toBe(104)
+    const r0 = orderPlan({ cash: cn, settings: {}, trades: [], events, scan: null, earnings: {}, today })
+    expect(r0.events.find(e => e.code === '5555').limit).toBe(332)
+  })
   it('売っても自社株買いが買えないなら、PTSで売らない（11/30）', () => {
     const small = { ...cn, cash: 1000 }
     const trades = [{ id: 'p1', code: '7777', name: 'G', status: 'open', style: 'swing', date: '2026-11-01', entry: 1000, last: 950, qty: 100 }]
