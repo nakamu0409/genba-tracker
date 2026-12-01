@@ -4,6 +4,9 @@
 // 売る時：10:00／11:00／前場の引け／13:00／14:00／大引け（今）。各足の終値で売ったとする
 // 損切り：寄値から −2%・−3%・−5% に届いたらそこで売る（届かなければ大引け）。足の安値で判定
 // TOPIX は引かない（そのままの%）。手数料 0.2% を引く。前半（〜2025-05-31）／後半
+// 結果（11/21 の一覧を 11/30 に回し直し。401件。そのままの% − 0.2%、前半／後半）：10:00 +0.02／+0.47、前場の引け +0.19／+0.41、大引け（今）+0.24／+0.42。損切り・利確はどれも大差なし
+//  11/30 後場の動き（前場の引け→大引け）：全部 上がった52%・平均 +0.03%（ほぼ五分五分）。前場で+2%以上 51%・−0.09%、前場で−2%以下 上がった46%・−0.34%（前半 −0.44／後半 −0.22）
+//  → 後場に「さらに伸びる」くせは無い。前場で−2%以下のときだけ後場も少し下げやすい（67件だけ）。前場の引けで売っても大引けで売っても平均はほぼ同じ
 import { readFileSync } from 'node:fs'
 import { loadAll, mean, fmt } from './lib_signals.mjs'
 
@@ -57,6 +60,17 @@ for (const [k, n] of [['t10', '10:00 に売る'], ['t11', '11:00 に売る'], ['
   console.log(`  ${n.padEnd(12)} ${c.join('  ')}  勝ち ${(rows.filter(r => r[k] > 0).length / rows.length * 100).toFixed(0)}%`)
 }
 console.log(`  参考：寄りからの高値の平均 ${fmt(mean(rows.map(r => r.hi)))}%`)
+// 11/30 本人の問い（お昼以降も伸びる確率は）：前場の引け→大引けで上がった割合と平均。前場の引けで上か下か別に
+{
+  const pm = rows.map(r => ({ ...r, pm: r.cl - r.am }))
+  const ln = (n, a) => console.log(`  ${n.padEnd(20)} ${a.length}件 後場で上がった ${(a.filter(r => r.pm > 0).length / a.length * 100).toFixed(0)}%・下がった ${(a.filter(r => r.pm < 0).length / a.length * 100).toFixed(0)}%・平均 ${fmt(mean(a.map(r => r.pm)))}%（前半 ${fmt(mean(a.filter(r => half(r) === 0).map(r => r.pm)))}／後半 ${fmt(mean(a.filter(r => half(r) === 1).map(r => r.pm)))}）`)
+  console.log('■ 前場の引け→大引け（後場の動き）')
+  ln('全部', pm)
+  ln('前場で寄りより上', pm.filter(r => r.am > 0.2))
+  ln('前場で寄りより下', pm.filter(r => r.am < -0.2))
+  ln('前場で+2%以上', pm.filter(r => r.am >= 2))
+  ln('前場で−2%以下', pm.filter(r => r.am <= -2))
+}
 for (const k of ['cl', 's5', 'tp5s5']) {
   const a = rows.map(r => r[k]).sort((x, y) => x - y)
   console.log(`  ${k}：最悪 ${fmt(a[0])}・下から1% ${fmt(a[Math.floor(a.length * 0.01)])}・下から5% ${fmt(a[Math.floor(a.length * 0.05)])}`)
