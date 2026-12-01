@@ -370,6 +370,13 @@ function run(P) {
         const hot = e => e.kind === 'buyback' && (BBD[`${e.code}|${e.date}|${e.time}`]?.pct ?? 0) >= 2 && stocks[e.code].turn[e.i] < 3e8 ? 0 : 1
         evList.sort((a, b) => hot(a) - hot(b) || evRank(a) - evRank(b))
       }
+      // bbsmalldiv（12/1 本人の問い：×1.08 と ×1.04 の優先）：小さめの会社の大きい自社株買いを先に、次に同じ日に増配も出した自社株買い、あとは今の種類の順
+      else if (P.evOrder === 'bbsmalldiv' || P.evOrder === 'bbdivfirst') {
+        const hot = e => e.kind === 'buyback' && (BBD[`${e.code}|${e.date}|${e.time}`]?.pct ?? 0) >= 2 && stocks[e.code].turn[e.i] < 3e8 ? 0 : 1
+        const dv = new Set(evList.filter(e => e.kind === 'divup').map(e => e.code))
+        const both = e => e.kind === 'buyback' && dv.has(e.code) ? 0 : 1
+        evList.sort((a, b) => P.evOrder === 'bbdivfirst' ? both(a) - both(b) || hot(a) - hot(b) || evRank(a) - evRank(b) : hot(a) - hot(b) || both(a) - both(b) || evRank(a) - evRank(b))
+      }
       else evList.sort((a, b) => evRank(a) - evRank(b))
       for (const e of evList) {
         if (buys >= P.dayMax || held.has(e.code)) continue
