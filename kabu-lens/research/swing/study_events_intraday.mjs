@@ -70,6 +70,8 @@ console.log(`  参考：寄りからの高値の平均 ${fmt(mean(rows.map(r => 
   ln('前場で寄りより下', pm.filter(r => r.am < -0.2))
   ln('前場で+2%以上', pm.filter(r => r.am >= 2))
   ln('前場で−2%以下', pm.filter(r => r.am <= -2))
+  const v = pm.map(r => r.pm).sort((a, b) => a - b)
+  console.log(`  後場の動きの分かれ方：+2%以上 ${(v.filter(x => x >= 2).length / v.length * 100).toFixed(0)}%・+3%以上 ${(v.filter(x => x >= 3).length / v.length * 100).toFixed(0)}%・+5%以上 ${(v.filter(x => x >= 5).length / v.length * 100).toFixed(0)}%／−2%以下 ${(v.filter(x => x <= -2).length / v.length * 100).toFixed(0)}%・−3%以下 ${(v.filter(x => x <= -3).length / v.length * 100).toFixed(0)}%・−5%以下 ${(v.filter(x => x <= -5).length / v.length * 100).toFixed(0)}%。一番上 ${v[v.length - 1].toFixed(1)}%・一番下 ${v[0].toFixed(1)}%`)
 }
 for (const k of ['cl', 's5', 'tp5s5']) {
   const a = rows.map(r => r[k]).sort((x, y) => x - y)
