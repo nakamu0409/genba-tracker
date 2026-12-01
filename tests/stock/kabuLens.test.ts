@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 // @ts-expect-error 型定義のない .mjs スクリプト
-import { parseRakutenIpo, buybackPurpose, goingConcernFromText, latestTanshinPdf, parseGoingConcern, isOrderTitle, parseOrderPdf, orderSizeNote, isMonthlyOrderTitle, parseBunbaiPage, expectCheck, orderPlan, swingEntryVariants, eventExitVariants, liveStudyDay, mergeLiveStudy, below200, parseBuybackPdf, drawdownStop, nikkeiFutBrief, pickYutaiEnd, isPreHoliday, nextTradingDate, crashSignal, worldBrief, parseTanshin, cashNow, surgePullback, archiveMerge, lowExit, marksOutcomes, mergeMarks, nextDayOutcome, mergeNextDay, parseKabutanFinance, splitFiveMin, paperNew, paperStep, pickSwingToSell, keepEventRow, paperSummary, paperInputOf, paperInputFromFive, paperReplay, isBuybackTitle, tickFloor, pickBuybacks, buybackScore, pickEvents, isDividendUpTitle, isSplitTitle, earningsMomentum, intradayWideDay, mergeIntradayWide, intradayReplay, intradayView, intradayContext, intradayOutcome, mergeIntradayStats, parseDilution, summarizeDilution, afternoonResult, returnCorrelation, candidateRow, signalsReport, consideredOutcome, mergeConsideredStats, summarizeConsideredStats, estimateNextEarnings, parseIrbankHistory, parseMatsuiRanking, parseTdnetList, tagTdnet, kessanOutcome, mergeKessanStats, summarizeKessanStats, classifyKessan, parseKabutanKessanList, businessDaysBetween, parseKabutanEarningsDate, preTradeCheck, analyze, atr, backtest, chaseFeatures, chaseRisk, dipRisk, mergeMoverStats, parseKabutanNews, summarizeMoverStats, ema, evaluateSignal, isTseCode, parseKabutanMovers, parseKabutanRanking, parseKabutanStock, parseYahoo, parseYahooNow, percentRank, rma, rsi, sma, summarize } from '../../.claude/scripts/kabu-lens.mjs'
+import { isOfferingTitle, eventExtraSkip, parseRakutenIpo, buybackPurpose, goingConcernFromText, latestTanshinPdf, parseGoingConcern, isOrderTitle, parseOrderPdf, orderSizeNote, isMonthlyOrderTitle, parseBunbaiPage, expectCheck, orderPlan, swingEntryVariants, eventExitVariants, liveStudyDay, mergeLiveStudy, below200, parseBuybackPdf, drawdownStop, nikkeiFutBrief, pickYutaiEnd, isPreHoliday, nextTradingDate, crashSignal, worldBrief, parseTanshin, cashNow, surgePullback, archiveMerge, lowExit, marksOutcomes, mergeMarks, nextDayOutcome, mergeNextDay, parseKabutanFinance, splitFiveMin, paperNew, paperStep, pickSwingToSell, keepEventRow, paperSummary, paperInputOf, paperInputFromFive, paperReplay, isBuybackTitle, tickFloor, pickBuybacks, buybackScore, pickEvents, isDividendUpTitle, isSplitTitle, earningsMomentum, intradayWideDay, mergeIntradayWide, intradayReplay, intradayView, intradayContext, intradayOutcome, mergeIntradayStats, parseDilution, summarizeDilution, afternoonResult, returnCorrelation, candidateRow, signalsReport, consideredOutcome, mergeConsideredStats, summarizeConsideredStats, estimateNextEarnings, parseIrbankHistory, parseMatsuiRanking, parseTdnetList, tagTdnet, kessanOutcome, mergeKessanStats, summarizeKessanStats, classifyKessan, parseKabutanKessanList, businessDaysBetween, parseKabutanEarningsDate, preTradeCheck, analyze, atr, backtest, chaseFeatures, chaseRisk, dipRisk, mergeMoverStats, parseKabutanNews, summarizeMoverStats, ema, evaluateSignal, isTseCode, parseKabutanMovers, parseKabutanRanking, parseKabutanStock, parseYahoo, parseYahooNow, percentRank, rma, rsi, sma, summarize } from '../../.claude/scripts/kabu-lens.mjs'
 
 type Bar = { date: string, o: number, h: number, l: number, c: number, v: number }
 
@@ -1608,6 +1608,22 @@ describe('orderPlan（夜の注文票の計算。11/25）', () => {
     expect(r.pts_sells.map(x => x.code)).toEqual(['7777', '8888'])
     expect(r.pts_sells[0].price).toBe(940)
     expect(r.events[0].qty).toBe(200) // 現金 5万＋9.5万＋11万＝25.5万 → 200株
+  })
+  it('同じ日の株式の売出し・ToSTNeT-3 の自社株買いは見送る（12/1）', () => {
+    const rows = [
+      { code: '4249', name: 'M', time: '15:30', title: '株式の売出しに関するお知らせ' },
+      { code: '4249', name: 'M', time: '15:30', title: '自己株式取得に係る事項の決定に関するお知らせ' },
+      { code: '1111', name: 'A', time: '15:30', title: '自己株式取得に係る事項の決定に関するお知らせ' }
+    ]
+    const ev = pickEvents(rows)
+    expect(ev.find(r => r.code === '4249').offering).toBe(true)
+    expect(ev.find(r => r.code === '1111').offering).toBeUndefined()
+    expect(eventExtraSkip(ev.find(r => r.code === '4249'))).toMatch(/売出し/)
+    expect(eventExtraSkip({ kind: 'buyback', method: 'ToSTNeT' })).toMatch(/ToSTNeT/)
+    expect(eventExtraSkip({ kind: 'buyback', method: '市場' })).toBeNull()
+    expect(isOfferingTitle('株式の売出し並びに主要株主の異動に関するお知らせ')).toBe(true)
+    expect(isOfferingTitle('売出価格等の決定に関するお知らせ')).toBe(false)
+    expect(isOfferingTitle('立会外分売の実施に関するお知らせ')).toBe(false)
   })
   it('小さめの会社の大きい自社株買いは settings.bbLimitHot 倍まで寄指（11/30〜 試し）', () => {
     const events = [{ code: '5555', name: 'E', kind: 'buyback', close: 320, limit: 332, small_hot: true, skip: false, turnover_avg: 1e8, close_date: today, why: [] }, { code: '6666', name: 'F', kind: 'buyback', close: 100, limit: 104, small_hot: false, skip: false, turnover_avg: 1e9, close_date: today, why: [] }]
