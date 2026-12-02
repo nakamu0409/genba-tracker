@@ -65,6 +65,24 @@ if (process.env.SMALL) {
   for (const [c, st] of Object.entries(D2.stocks)) if (!stocks[c]) stocks[c] = st
   for (const e of D2.events) if (D2.stocks[e.code].turn[e.i] < 1e8) D.events.push({ ...e, small: true })
 }
+// REVUP=1（12/2 本人の希望）：株探の見出し（../kessan.json・2年分）の「今期◯◯を N％上方修正」を企業の行動（kind: 'revup'、寄指×1.02、その日の引けで売る）として足す。
+//  15:00以降の発表だけ。同じ日に自社株買い・増配などがある会社は足さない。使うかは cfg.revup（true）と cfg.revMin・revMax（％）
+if (process.env.REVUP) {
+  const K = JSON.parse(readFileSync(new URL('../kessan.json', import.meta.url), 'utf-8'))
+  const have = new Set(D.events.map(e => e.code + '|' + e.date))
+  for (const [code, l] of Object.entries(K)) {
+    const st = stocks[code]; if (!st) continue
+    const idx = new Map(st.bars.map((b, i) => [b.date, i]))
+    for (const x of l) {
+      const m = x.title.match(/今期.*?を([0-9.]+)(％|倍)上方修正/); if (!m) continue
+      const [d, t] = x.t.split('T'); if (t < '15:00' || have.has(code + '|' + d)) continue
+      const i = idx.get(d); if (i === undefined) continue
+      const pct = m[2] === '倍' ? (Number(m[1]) - 1) * 100 : Number(m[1])
+      D.events.push({ code, i, date: d, time: t, kind: 'revup', revPct: pct, close: st.bars[i].c, limit: st.bars[i].c * 1.02, score: null })
+      have.add(code + '|' + d)
+    }
+  }
+}
 const EV = byDate(D.events)
 const SU = byDate(D.surge)
 const SW = byDate(D.swing)
@@ -162,7 +180,7 @@ const DIVT = {}
 for (const f of ['../irevents.json', '../irevents2.json']) { try { for (const [c, l] of Object.entries(JSON.parse(readFileSync(new URL(f, import.meta.url), 'utf-8')))) for (const r of l || []) DIVT[`${c}|${r.date}`] = (DIVT[`${c}|${r.date}`] || '') + ' ' + r.title } catch {} }
 const bbPurposeOk = e => { const pu = BBP[`${e.code}|${e.date}`]; return (pu === 'return' || pu === 'ma') && (e.score ?? 0) >= 1 }
 // order（受注。ORDERS=1 のときだけ読まれる。11/25 試算）は増配の次。cfg.orders が無ければ外す
-const evRank = e => (e.kind === 'split' ? 0 : e.kind === 'buyback' && e.score >= 2 ? 1 : e.kind === 'divup' ? 2 : e.kind === 'order' ? 2.5 : e.kind === 'buyback' && e.score === 1 ? 3 : 9)
+const evRank = e => (e.kind === 'split' ? 0 : e.kind === 'buyback' && e.score >= 2 ? 1 : e.kind === 'divup' ? 2 : e.kind === 'order' ? 2.5 : e.kind === 'revup' ? 2.7 : e.kind === 'buyback' && e.score === 1 ? 3 : 9)
 // 米国の下げ相場
 const gs = JSON.parse(readFileSync(new URL('../world/GSPC.json', import.meta.url), 'utf-8')).chart.result[0]
 const spx = gs.timestamp.map((t, i) => ({ date: new Date((t - 5 * 3600) * 1000).toISOString().slice(0, 10), c: gs.indicators.quote[0].close[i] })).filter(x => x.c != null)
@@ -364,7 +382,7 @@ function run(P) {
     if (P.tracks.events) {
       const LB = P.evLook ?? 20
       const r20 = e => { const B = stocks[e.code].bars; return e.i >= LB ? B[e.i].c / B[e.i - LB].c : 1 }
-      const evList = (EV.get(pd) || []).filter(x => (x.kind !== 'order' || P.orders) && (!x.small || (P.smallMin && stocks[x.code].turn[x.i] >= P.smallMin && (!P.smallKinds || P.smallKinds.includes(x.kind)))) && (P.evAll || evRank(x) < 9))
+      const evList = (EV.get(pd) || []).filter(x => (x.kind !== 'order' || P.orders) && (x.kind !== 'revup' || (P.revup && x.revPct >= (P.revMin ?? 10) && x.revPct < (P.revMax ?? 20))) && (!x.small || (P.smallMin && stocks[x.code].turn[x.i] >= P.smallMin && (!P.smallKinds || P.smallKinds.includes(x.kind)))) && (P.evAll || evRank(x) < 9))
       if (P.evOrder === 'mom') evList.sort((a, b) => r20(b) - r20(a))
       else if (P.evOrder === 'rev') evList.sort((a, b) => r20(a) - r20(b))
       else if (P.evOrder === 'rankmom') evList.sort((a, b) => evRank(a) - evRank(b) || r20(b) - r20(a))
