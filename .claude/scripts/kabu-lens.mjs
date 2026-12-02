@@ -1428,10 +1428,10 @@ export function isOrderTitle(t) {
 export function isOfferingTitle(t = '') {
   return /売出し|売出に関する|株式売出|募集/.test(t) && !/(訂正|結果|中止|価格等の決定|価格の決定|条件決定|新株予約権|立会外分売)/.test(t)
 }
-/** 12/1：企業の行動を見送る追加の理由（同じ日の株式の売出し・ToSTNeT-3 での自社株買い）。無ければ null */
+/** 12/1：企業の行動を見送る追加の理由（同じ日の株式の売出し）。無ければ null */
 export function eventExtraSkip(r) {
   if (r.offering) return '同じ日に株式の売出し（大株主の売り。値段が決まるまで重しになりやすい。自社株買いと同時の例は翌日の引けまで平均 −3.8%・4回）'
-  if (r.kind === 'buyback' && r.method === 'ToSTNeT') return '立会外（ToSTNeT-3）での自社株買い（市場で買い上げない。大株主の売りを会社が引き取る形）'
+  // 12/2：ToSTNeT-3 での取得だけでは見送らない（10年の口座全体で、外すと約−700万。外すのは売出しと同時のときだけ：約+110万・3つの期間とも同じか良い）
   return null
 }
 export function pickEvents(rows, universe = null) {
@@ -4715,7 +4715,7 @@ async function main() {
       } catch { /* PTS が取れなくても続ける */ }
     }
     for (const r of rows) if (uniSet && !uniSet.has(r.code)) { r.small_company = Number(r.turnover_avg) < 1e8; r.why = [...(r.why || []), r.small_company ? '小さい会社（売買代金5,000万〜1億円。11/24から買う）' : 'いつもの銘柄の一覧に無い会社（11/24から買う）'] }
-    // 12/1 本人と決定：同じ日の株式の売出し・ToSTNeT-3 の自社株買いは見送る
+    // 12/1 本人と決定（12/2 直した）：同じ日の株式の売出しは見送る
     for (const r of rows) { const why = eventExtraSkip(r); if (why) { r.skip = true; r.small_hot = false; r.purpose_add = false; r.why = [...(r.why || []), why] } }
     rows.sort((a, b) => (a.skip - b.skip) || (!!b.small_hot - !!a.small_hot) || (b.skip ? -1 : b.expect_pct) - (a.skip ? -1 : a.expect_pct))
     console.log(JSON.stringify({ date: td.date, total_disclosures: td.total, error: td.error || null, rule: '翌営業日に寄指（limit 以下なら寄りで買う。limit は自社株買い＝終値×1.03（11/25〜）、増配・株式分割・受注＝終値×1.02）。order＝受注（11/25〜。同じ日の引成。いつもの銘柄だけ）。kind: buyback＝自社株買い（同じ日の引成で売る。良い条件＋取得の割合2%以上で2つ以上だけ買い、ほかは skip）、divup＝増配（同じ日の引成）、split＝株式分割（5営業日後の引成）、yutai_end＝株主優待の廃止（記録だけ。skip。11/21〜）。決算と同じ日の発表・立会外の取得は除く。expect_pct＝10年の検証での1回の平均（全体比の%）。small_hot（取得の割合2%以上・20日平均の売買代金3億円未満の自社株買い）を一番上に、あとは expect_pct の大きい順', rows }, null, 2))
@@ -4825,7 +4825,7 @@ async function main() {
             b.method = bpd.method ?? null
             b.expect = b.score >= 2 ? 0.7 : b.score === 1 ? 0.36 : -0.06
           }
-          // 12/1（本番と同じ）：同じ日の株式の売出し・ToSTNeT-3 の自社株買いは見送る
+          // 12/1（本番と同じ。12/2 直した）：同じ日の株式の売出しは見送る
           buybacks = buybacks.filter(b => (b.kind !== 'buyback' || b.score > 0) && !eventExtraSkip(b)).sort((a, b) => b.expect - a.expect)
           // 決算後のドリフト：前の営業日に予想を+20%以上上方修正した株（株探の決算速報）
           try {

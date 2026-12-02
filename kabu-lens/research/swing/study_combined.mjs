@@ -147,6 +147,9 @@ try {
 } catch {
   BBD = {}
 }
+// 12/2：同じ日（前後1日）に株式の売出しを出した会社（irevents の題名）。noOffering で企業の行動から外す（本番の eventExtraSkip と同じ考え）
+const OFFER = (() => { const m = {}; for (const f of ['irevents.json', 'irevents_more.json', 'irevents2.json']) { try { const e = JSON.parse(readFileSync(new URL('../' + f, import.meta.url), 'utf-8')); for (const [c, rows] of Object.entries(e)) for (const r of rows || []) if (/売出し|売出に関する|株式売出|募集/.test(r.title || '') && !/(訂正|結果|中止|価格|条件決定|新株予約権|立会外分売)/.test(r.title)) (m[c] ||= []).push(r.date) } catch {} } return m })()
+const offeringNear = (c, d) => (OFFER[c] || []).some(x => Math.abs(new Date(x) - new Date(d)) <= 864e5)
 const bbScore = e => (e.score ?? 0) + ((BBD[`${e.code}|${e.date}|${e.time}`]?.pct ?? 0) >= 2 ? 1 : 0)
 // bbPurpose（11/27 本人の希望：取得の割合の2%より目的が大事）：自社株買いの PDF（../buyback_pdfs.json）の目的が 株主還元か M&A で、良い条件（e.score、割合を含まない）が1つ以上のものだけ買う（bbSizeRule の代わり）
 let BBP = {}
@@ -393,6 +396,7 @@ function run(P) {
         else if (P.bbPurpose === 'excl' && e.kind === 'buyback') { const pu = BBP[`${e.code}|${e.date}`]; const pct = BBD[`${e.code}|${e.date}|${e.time}`]?.pct ?? 0; if (bbScore(e) < 2 || ((pu === 'comp' || pu === 'other') && pct < 2)) continue }
         else if (P.bbSizeRule && e.kind === 'buyback' && bbScore(e) < 2) continue
         if (P.evMiss && rnd(`m|${e.code}|${d}`) < P.evMiss / 100) continue
+        if (P.noOffering && ((P.noOffering !== 'tost' && offeringNear(e.code, e.date)) || (P.noOffering !== 'offer' && e.kind === 'buyback' && BBD[`${e.code}|${e.date}|${e.time}`]?.method === 'ToSTNeT'))) continue
         const x = barOf(e.code)
         // bbLimit（11/25）：自社株買いだけ寄指の上限を変える（例 1.03＝終値×1.03まで）
         // bbLimitBig・bbLimitAt（11/27 本人の考え：回数による）：資金が bbLimitAt 円以上になったら自社株買いの寄指を bbLimitBig に

@@ -1609,7 +1609,7 @@ describe('orderPlan（夜の注文票の計算。11/25）', () => {
     expect(r.pts_sells[0].price).toBe(940)
     expect(r.events[0].qty).toBe(200) // 現金 5万＋9.5万＋11万＝25.5万 → 200株
   })
-  it('同じ日の株式の売出し・ToSTNeT-3 の自社株買いは見送る（12/1）', () => {
+  it('同じ日の株式の売出しは見送る（12/1。ToSTNeT-3 だけでは見送らない 12/2）', () => {
     const rows = [
       { code: '4249', name: 'M', time: '15:30', title: '株式の売出しに関するお知らせ' },
       { code: '4249', name: 'M', time: '15:30', title: '自己株式取得に係る事項の決定に関するお知らせ' },
@@ -1619,7 +1619,7 @@ describe('orderPlan（夜の注文票の計算。11/25）', () => {
     expect(ev.find(r => r.code === '4249').offering).toBe(true)
     expect(ev.find(r => r.code === '1111').offering).toBeUndefined()
     expect(eventExtraSkip(ev.find(r => r.code === '4249'))).toMatch(/売出し/)
-    expect(eventExtraSkip({ kind: 'buyback', method: 'ToSTNeT' })).toMatch(/ToSTNeT/)
+    expect(eventExtraSkip({ kind: 'buyback', method: 'ToSTNeT' })).toBeNull() // 12/2：ToSTNeT-3 だけでは見送らない
     expect(eventExtraSkip({ kind: 'buyback', method: '市場' })).toBeNull()
     expect(isOfferingTitle('株式の売出し並びに主要株主の異動に関するお知らせ')).toBe(true)
     expect(isOfferingTitle('売出価格等の決定に関するお知らせ')).toBe(false)
