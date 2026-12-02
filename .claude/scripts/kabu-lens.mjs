@@ -1459,8 +1459,17 @@ export function pickEvents(rows, universe = null) {
 export function keepEventRow(r, inUniverse, smallMin = 5e7) {
   if (inUniverse) return true
   if (!smallMin) return false
-  return (r.kind === 'buyback' || r.kind === 'divup') && Number(r.turnover_avg) >= smallMin
+  return (r.kind === 'buyback' || r.kind === 'divup' || r.kind === 'revup') && Number(r.turnover_avg) >= smallMin
 }
+/** 株探の見出し「◯◯、今期経常を N％（N倍）上方修正」から修正の大きさ（％）。今期でない・上方修正でなければ null（12/2） */
+export function revupPct(title = '') {
+  const m = String(title).match(/今期.*?を([0-9.]+)(％|%|倍)上方修正/)
+  if (!m) return null
+  return m[2] === '倍' ? round((Number(m[1]) - 1) * 100, 1) : Number(m[1])
+}
+// 12/2 本人と決定（12/15 まで試し）：上方修正（増配・自社株買いなど無し）+10〜30% を翌朝の寄指（終値×1.02）で買い、その日の引けで売る。
+// 株探の見出し2年分の口座全体の試算で 直近 137.7→239.2%・10年 約5,544万→約7,032万（範囲は同じ2年で見つけたので試し）
+export const REVUP_TRIAL = { min: 10, max: 30 }
 
 /**
  * 小さめの会社の大きい自社株買いか（取得の割合2%以上・20日平均の売買代金3億円未満）。
@@ -4616,6 +4625,17 @@ async function main() {
     const uniSet = uni ? new Set(uni) : null
     const td = await fetchTdnet(d)
     let rows = pickEvents(td.rows, smallMin ? null : uni).filter(r => !uniSet || uniSet.has(r.code) || ((r.kind === 'buyback' || r.kind === 'divup') && isTseCode(r.code)))
+    // 12/2〜 試し：上方修正 +10〜30%（同じ日に自社株買い・増配などが無いもの。15時以降）を企業の行動（kind: revup）として足す
+    try {
+      const offerSet = new Set((td.rows || []).filter(x => isOfferingTitle(x.title)).map(x => x.code))
+      const kz = await fetchKessan(d)
+      for (const x of kz.rows || []) {
+        const pct = revupPct(x.title)
+        const tm = String(x.time || '').slice(11, 16)
+        if (pct === null || pct < REVUP_TRIAL.min || pct >= REVUP_TRIAL.max || tm < '15:00' || !isTseCode(x.code) || rows.some(r => r.code === x.code)) continue
+        rows.push({ code: x.code, name: String(x.title).split('、')[0] || x.code, time: tm, title: x.title, kind: 'revup', revise_pct: pct, pdf: null, ...(offerSet.has(x.code) ? { offering: true } : {}) })
+      }
+    } catch { /* 株探の決算速報が取れなくても続ける */ }
     // 優待の廃止は記録だけ（skip。注文票には出さない）。同じ銘柄が企業の行動にもあれば足さない
     for (const y of pickYutaiEnd(td.rows, uni)) if (!rows.some(x => x.code === y.code)) rows.push(y)
     for (const r of rows) {
@@ -4672,6 +4692,11 @@ async function main() {
         r.why = ['優待の廃止（記録だけ。本番では買わない）']
         r.expect_pct = null
         r.sell = '同じ日の引成（記録だけ）'
+      } else if (r.kind === 'revup') {
+        r.skip = false
+        r.expect_pct = 0.6
+        r.why = [...(r.why || []), `上方修正 +${r.revise_pct}%（増配なし。12/15 まで試し）`]
+        r.sell = '同じ日の大引けで売り（引成は11:30より後に出す）'
       } else if (r.kind === 'divup') {
         r.skip = false
         r.expect_pct = 0.48
