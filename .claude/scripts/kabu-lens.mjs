@@ -5095,6 +5095,44 @@ async function main() {
     console.log(JSON.stringify(await fetchNow(nowCodes), null, 2))
     return
   }
+  if (args.includes('--pts-watch')) {
+    // 12/3 本人と決定（記録だけ。決まりは変えない）：好材料の夜の PTS の値段を時刻ごとに残し、翌朝の寄り・引けと比べる（「PTS の早い時間に買って翌朝の寄りで売る」を数える）
+    // 対象：その日の15:00以降の企業の行動（自社株買い・増配・受注など、見送りも含む）と上方修正（大きさを問わない）、PTS の値上がりランキング上位（出来高1万株以上）
+    // 出力：{ date, slot, rows: [{ doc_id, code, name, kind, close, pts, pts_time, pts_pct }] }。記録帳の pts_watch に、doc_id ごとに s<slot>（例 s1700）を update する
+    const i = args.indexOf('--pts-watch')
+    const d = /^\d{8}$/.test(args[i + 1] || '') ? args[i + 1] : null
+    const si = args.indexOf('--slot')
+    const now = new Date(Date.now() + 9 * 3600e3)
+    const slot = si >= 0 ? args[si + 1] : now.toISOString().slice(11, 16)
+    const want = new Map()
+    try {
+      const td = await fetchTdnet(d)
+      for (const r of pickEvents(td.rows, null)) if (isTseCode(r.code) && String(r.time || '') >= '15:00') want.set(r.code, { name: r.name, kind: r.kind })
+    } catch { /* 開示が取れなくても続ける */ }
+    try {
+      const kz = await fetchKessan(d)
+      for (const x of kz.rows || []) {
+        const pct = revupPct(x.title), tm = String(x.time || '').slice(11, 16)
+        if (pct === null || tm < '15:00' || !isTseCode(x.code) || want.has(x.code)) continue
+        want.set(x.code, { name: String(x.title).split('、')[0] || x.code, kind: 'revup', revise_pct: pct })
+      }
+    } catch { /* 株探が取れなくても続ける */ }
+    const res = await fetchPts([...want.keys()].slice(0, 40), { ranking: true })
+    for (const r of (res.ranking?.up?.rows || []).filter(x => (x.volume || 0) >= 10000 && isTseCode(x.code)).slice(0, 15)) {
+      if (!want.has(r.code)) want.set(r.code, { name: r.name, kind: 'pts_up', close: r.close, pts: r.pts_price })
+    }
+    const ymd = d || now.toISOString().slice(0, 10).replace(/-/g, '')
+    const date = `${ymd.slice(0, 4)}-${ymd.slice(4, 6)}-${ymd.slice(6, 8)}`
+    const q = new Map((res.stocks || []).map(x => [x.code, x]))
+    const rows = []
+    for (const [code, w] of want) {
+      const x = q.get(code)
+      const close = x?.price ?? w.close ?? null, pts = x?.pts_price ?? w.pts ?? null
+      rows.push({ doc_id: `${date}-${code}`, code, name: x?.name || w.name, kind: w.kind, ...(w.revise_pct != null ? { revise_pct: w.revise_pct } : {}), close, pts, pts_time: x?.pts_time ?? null, pts_pct: close && pts ? Math.round((pts / close - 1) * 10000) / 100 : null })
+    }
+    console.log(JSON.stringify({ date, slot, field: 's' + slot.replace(':', ''), note: '株探の PTS は15分以上遅れ。翌日の夜に --now <コード> の open・high・low・price（引け後は終値）を next_open・next_high・next_low・next_close として足す', rows }, null, 2))
+    return
+  }
   if (args.includes('--pts')) {
     const ptsCodes = args.filter(a => !a.startsWith('--')).map(a => a.toUpperCase())
     const badPts = ptsCodes.filter(c => !isTseCode(c))
