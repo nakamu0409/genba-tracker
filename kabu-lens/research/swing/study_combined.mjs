@@ -615,6 +615,8 @@ function run(P) {
       p.held++
       const first = p.entryDate === d
       let done = false
+      // swGapSell（12/3 本人の問い：寄りで売ればいい場面は？）：持っているスイングが前の日の終値より swGapSell% 以上高く寄ったら、寄りで売る
+      if (P.swGapSell && p.track === 'swing' && !first && b.o >= p.last * (1 + P.swGapSell / 100)) { close(p, b.o * (1 - SL), '高く寄ったので寄りで売る'); continue }
       if (p.stop && !first && b.o <= p.stop) { close(p, b.o * (1 - SL), '損切り（寄り）'); done = true } else if (p.stop && b.l <= p.stop) { close(p, p.stop * (1 - SL), '損切り'); done = true } else if (!first && b.o >= p.target) { close(p, b.o, '目標（寄り）'); done = true } else if (b.h >= p.target) { close(p, p.target, '目標'); done = true } else if (p.held >= p.maxDays) { close(p, b.c * (1 - SL), '期間切れ'); done = true }
       if (!done && P.swTrail && p.track === 'swing') {
         if (b.c >= p.entry + (p.risk0 || 0) * (P.swTrailArm ?? 1)) p.armed = true
