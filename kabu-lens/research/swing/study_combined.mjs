@@ -454,8 +454,11 @@ function run(P) {
         buys++
         held.add(e.code)
         cash -= qty * o
-        if (e.kind !== 'split') dayUse += qty * o
-        if (e.kind === 'split') pos.push({ track: 'split', code: e.code, entryDate: d, entry: o, qty, stop: o * 0.92, target: Infinity, maxDays: 5, held: 0, last: o })
+        // evHold（12/3 本人の問い：売ったあとも上がる）：evHoldKinds（既定 buyback）を evHold 日目の引けまで持つ（2＝翌日の引け）。evHoldGood なら良い条件2つ以上の自社株買いだけ
+        const holdIt = P.evHold > 1 && (P.evHoldKinds || ['buyback']).includes(e.kind) && (!P.evHoldGood || e.kind !== 'buyback' || bbScore(e) >= 2)
+        if (e.kind !== 'split' && !holdIt) dayUse += qty * o
+        if (holdIt) pos.push({ track: e.kind, code: e.code, entryDate: d, entry: o, qty, stop: P.evStop ? o * (1 - P.evStop / 100) : 0, target: Infinity, maxDays: P.evHold, held: 0, last: o })
+        else if (e.kind === 'split') pos.push({ track: 'split', code: e.code, entryDate: d, entry: o, qty, stop: o * 0.92, target: Infinity, maxDays: 5, held: 0, last: o })
         else if (P.evStop && x.b.l <= o * (1 - P.evStop / 100)) close({ track: e.kind, code: e.code, entry: o, qty }, o * (1 - P.evStop / 100) * (1 - SL), '損切り')
         else close({ track: e.kind, code: e.code, entry: o, qty }, x.b.c, '大引け')
       }
