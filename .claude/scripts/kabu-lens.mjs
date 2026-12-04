@@ -1185,8 +1185,9 @@ export function classifyKessan(title) {
   else if (/下方修正/.test(t)) kind = 'REVISE_DOWN'
   else if (/最高益|増益|黒字浮上|黒字転換|赤字縮小/.test(t) && !/減益|赤字転落|赤字拡大/.test(t)) kind = 'GOOD'
   else if (/減益|赤字/.test(t)) kind = 'BAD'
-  const m = t.match(/([\d.]+)[％%](?:上方|下方)修正/)
-  return { kind, revise_pct: m ? Number(m[1]) : null }
+  // 「2.2倍上方修正」も％に直す（12/4。トミタ電機で revise_pct が空だった）
+  const m = t.match(/([\d.]+)([％%]|倍)(?:上方|下方)修正/)
+  return { kind, revise_pct: m ? (m[2] === '倍' ? Math.round((Number(m[1]) - 1) * 1000) / 10 : Number(m[1])) : null }
 }
 
 /** 株探の「決算速報」の一覧（1ページ分）を読む */

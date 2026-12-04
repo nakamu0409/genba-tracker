@@ -576,6 +576,7 @@ describe('買う前チェック', () => {
 describe('決算の見出し', () => {
   it('classifyKessan: 上方修正・下方修正・良い決算・悪い決算に分ける', () => {
     expect(classifyKessan('光陽社、今期最終を61％上方修正、配当も6円増額')).toEqual({ kind: 'REVISE_UP', revise_pct: 61 })
+    expect(classifyKessan('トミタ電機、今期経常を2.2倍上方修正')).toEqual({ kind: 'REVISE_UP', revise_pct: 120 })
     expect(classifyKessan('ジェネパ、前期経常を17％下方修正')).toEqual({ kind: 'REVISE_DOWN', revise_pct: 17 })
     expect(classifyKessan('データセク、今期最終を一転赤字に下方修正').kind).toBe('REVISE_DOWN')
     expect(classifyKessan('平山、7-9月期(1Q)経常は83％増益で着地').kind).toBe('GOOD')
