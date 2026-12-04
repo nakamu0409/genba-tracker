@@ -1453,6 +1453,31 @@ export function pickEvents(rows, universe = null) {
 }
 
 /**
+ * 12/4 本人の希望：決算と同じ日の自社株買い・増配も「参考の候補」として出す（買うかは本人。決まりは変えない）。
+ * kind は kday_buyback／kday_divup（答え合わせの組も分ける）。15:00以降・対象の銘柄だけ
+ */
+export function pickKdayEvents(rows, universe = null) {
+  const set = universe ? new Set(universe) : null
+  const kessan = new Set(rows.filter(r => /決算短信|決算発表|四半期決算/.test(r.title)).map(r => r.code))
+  const out = new Map()
+  for (const r of rows) {
+    if (r.time < '15:00' || !kessan.has(r.code) || (set && !set.has(r.code))) continue
+    const kind = isBuybackTitle(r.title) ? 'kday_buyback' : isDividendUpTitle(r.title) ? 'kday_divup' : null
+    if (!kind) continue
+    const prev = out.get(r.code)
+    if (prev && prev.kind === 'kday_buyback') continue
+    out.set(r.code, { code: r.code, name: r.name, time: r.time, title: r.title, kind, pdf: r.pdf || null, kday: true })
+  }
+  return [...out.values()]
+}
+/** 決算と同じ日の参考の点（study_event_kessan_day：翌日の寄指×1.02・引けで売る。決算の見出しが良い／悪いで2年の平均%） */
+export function kdayExpect(kind, tone) {
+  const T = { kday_divup: { GOOD: 0.56, BAD: 0.39, OTHER: 0.44 }, kday_buyback: { GOOD: 0.36, BAD: 0.15, OTHER: 0.16 } }[kind]
+  if (!T) return null
+  return tone === 'GOOD' || tone === 'REVISE_UP' ? T.GOOD : tone === 'BAD' || tone === 'REVISE_DOWN' ? T.BAD : T.OTHER
+}
+
+/**
  * 企業の行動を小さい会社まで広げる（2026-11-24 本人と決定）：いつもの銘柄（universe-wide。20日平均の売買代金がおよそ1億円以上）に無い会社でも、
  * 自社株買い・増配で、20日平均の売買代金が smallMin（既定5,000万円）以上なら残す。株式分割・優待の廃止は今までどおり universe の銘柄だけ。
  * 10年の口座全体の検証で、資金の大きさを4段階に変えても、前半・後半・直近の3つとも年率が上がった
@@ -1460,7 +1485,7 @@ export function pickEvents(rows, universe = null) {
 export function keepEventRow(r, inUniverse, smallMin = 5e7) {
   if (inUniverse) return true
   if (!smallMin) return false
-  return (r.kind === 'buyback' || r.kind === 'divup' || r.kind === 'revup') && Number(r.turnover_avg) >= smallMin
+  return (r.kind === 'buyback' || r.kind === 'divup' || r.kind === 'revup' || r.kind === 'kday_buyback' || r.kind === 'kday_divup') && Number(r.turnover_avg) >= smallMin
 }
 /** 株探の見出し「◯◯、今期経常を N％（N倍）上方修正」から修正の大きさ（％）。今期でない・上方修正でなければ null（12/2） */
 export function revupPct(title = '') {
@@ -4639,6 +4664,19 @@ async function main() {
     } catch { /* 株探の決算速報が取れなくても続ける */ }
     // 優待の廃止は記録だけ（skip。注文票には出さない）。同じ銘柄が企業の行動にもあれば足さない
     for (const y of pickYutaiEnd(td.rows, uni)) if (!rows.some(x => x.code === y.code)) rows.push(y)
+    // 12/4〜 決算と同じ日の自社株買い・増配は参考の候補（skip）。決算の見出し（株探）を添える
+    try {
+      const kd = pickKdayEvents(td.rows, smallMin ? null : uni).filter(k => isTseCode(k.code) && !rows.some(x => x.code === k.code))
+      if (kd.length) {
+        let kz = { rows: [] }
+        try { kz = await fetchKessan(d) } catch { /* 見出しが取れなくても続ける */ }
+        for (const k of kd) {
+          const hs = (kz.rows || []).filter(x => x.code === k.code)
+          const tone = hs.find(x => x.kind === 'REVISE_UP' || x.kind === 'REVISE_DOWN')?.kind || hs.find(x => x.kind === 'GOOD' || x.kind === 'BAD')?.kind || null
+          rows.push({ ...k, kessan_title: hs.map(x => x.title).join(' / ') || null, kessan_tone: tone })
+        }
+      }
+    } catch { /* 参考なので失敗しても続ける */ }
     for (const r of rows) {
       try {
         const y = await fetchYahoo(`${r.code}.T`, '3mo')
@@ -4687,6 +4725,14 @@ async function main() {
         if (r.purpose) r.why = [...(r.why || []), PL[r.purpose] + (r.amount_oku ? `・総額 約${r.amount_oku}億円` : '')]
         if (r.small_hot) r.why = [...(r.why || []), '小さめの会社の大きい自社株買い（先に買う）']
         r.sell = '同じ日の大引けで売り（楽天の「引け」の成行は11:30より後に出す。朝に出すと前場の引け（11:30）で売れてしまう）'
+      } else if (r.kind === 'kday_buyback' || r.kind === 'kday_divup') {
+        r.skip = true
+        r.reference = true
+        r.limit = r.close ? tickFloor(r.close * 1.02) : null
+        r.expect_pct = kdayExpect(r.kind, r.kessan_tone)
+        const tn = { GOOD: '決算は良い', REVISE_UP: '上方修正', BAD: '決算は悪い', REVISE_DOWN: '下方修正' }[r.kessan_tone] || '決算の中身は見出しで分からず'
+        r.why = ['決算と同じ日（参考の候補。決まりの外：10年の口座全体の試算で3つの期間がそろわない）', `${tn}${r.kessan_title ? '：' + r.kessan_title : ''}`, `参考の点：1回の平均 ${r.expect_pct >= 0 ? '+' : ''}${r.expect_pct}%（2年。寄指×1.02・引けで売る）`]
+        r.sell = '買うなら同じ日の大引けで売り（引成は11:30より後に出す）'
       } else if (r.kind === 'yutai_end') {
         r.skip = true
         r.record_only = true
