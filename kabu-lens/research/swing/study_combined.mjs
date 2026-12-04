@@ -382,7 +382,7 @@ function run(P) {
     if (P.tracks.events) {
       const LB = P.evLook ?? 20
       const r20 = e => { const B = stocks[e.code].bars; return e.i >= LB ? B[e.i].c / B[e.i - LB].c : 1 }
-      const evList = (EV.get(pd) || []).filter(x => (x.kind !== 'order' || P.orders) && (x.kind !== 'revup' || (P.revup && x.revPct >= (P.revMin ?? 10) && x.revPct < (P.revMax ?? 20))) && (!x.small || (P.smallMin && stocks[x.code].turn[x.i] >= P.smallMin && (!P.smallKinds || P.smallKinds.includes(x.kind)))) && (P.evAll || evRank(x) < 9))
+      const evList = (EV.get(pd) || []).filter(x => (!x.kday || P.kday) && (x.kind !== 'order' || P.orders) && (x.kind !== 'revup' || (P.revup && x.revPct >= (P.revMin ?? 10) && x.revPct < (P.revMax ?? 20))) && (!x.small || (P.smallMin && stocks[x.code].turn[x.i] >= P.smallMin && (!P.smallKinds || P.smallKinds.includes(x.kind)))) && (P.evAll || evRank(x) < 9))
       if (P.evOrder === 'mom') evList.sort((a, b) => r20(b) - r20(a))
       else if (P.evOrder === 'rev') evList.sort((a, b) => r20(a) - r20(b))
       else if (P.evOrder === 'rankmom') evList.sort((a, b) => evRank(a) - evRank(b) || r20(b) - r20(a))

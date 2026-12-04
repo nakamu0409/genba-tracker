@@ -112,7 +112,9 @@ function eventSignals(stocks, irev, irh, minTurn = 1e8) {
       if (r.time < '15:00') continue
       const kind = isB(r.title) ? 'buyback' : isDiv(r.title) ? 'divup' : isSplit(r.title) ? 'split' : isOrder(r.title) ? 'order' : null
       if (!kind) continue
-      if (kd.has(r.date) || list.some(x => x.date === r.date && /決算/.test(x.title))) continue
+      // KDAY=divup など（12/4 本人の問い）：決算と同じ日の企業の行動も kday: true を付けて残す（study_combined は cfg.kday のときだけ使う）
+      const kday = kd.has(r.date) || list.some(x => x.date === r.date && /決算/.test(x.title))
+      if (kday && !(process.env.KDAY || '').split(',').includes(kind)) continue
       const i = st.idx.get(r.date)
       if (i === undefined || i < 60 || st.turn[i] < minTurn) continue
       const key = kind + i
@@ -123,6 +125,7 @@ function eventSignals(stocks, irev, irh, minTurn = 1e8) {
       for (let k = i - 24; k <= i; k++) m25 += B[k].c
       m25 /= 25
       const ev = { code, i, date: r.date, kind, time: r.time, close: B[i].c, limit: tickFloor(B[i].c * 1.02) }
+      if (kday) ev.kday = true
       if (kind === 'buyback') {
         const repeat = allB.some(d => d < r.date && d >= String(Number(r.date.slice(0, 4)) - 1) + r.date.slice(4))
         ev.score = (!repeat ? 1 : 0) + (r.time < '15:30' ? 1 : 0) + (B[i].c < m25 ? 1 : 0)
