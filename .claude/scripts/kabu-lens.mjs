@@ -3450,6 +3450,11 @@ export function paperStep(prev, { date, stocks = {}, cands = [], buybacks = [], 
   const trades = []
   const opened = []
   const r1 = x => Math.round(x * 10) / 10
+  // 入金（params.deposits: [{date, amount}]）。その日の始めに現金へ足し、history に deposit として残す
+  let deposit = 0
+  for (const d of p.deposits || []) {
+    if (d.date <= date && !(st.deposited ||= []).includes(d.date)) { st.cash += d.amount; st.deposited.push(d.date); deposit += d.amount }
+  }
   const equityNow = () => st.cash + st.positions.reduce((s, x) => s + x.qty * x.last, 0)
   const equity0 = equityNow()
   const sizeOf = (price, stop, cash, k = 1) => {
@@ -3893,8 +3898,20 @@ export function paperStep(prev, { date, stocks = {}, cands = [], buybacks = [], 
   st.days.push(date)
   st.cash = Math.round(st.cash)
   const equity = Math.round(equityNow())
-  st.history.push({ date, equity, cash: st.cash, positions: st.positions.length, trades: trades.length, pnl: trades.reduce((s, x) => s + x.pnl, 0) })
+  st.history.push({ date, equity, cash: st.cash, positions: st.positions.length, trades: trades.length, pnl: trades.reduce((s, x) => s + x.pnl, 0), ...(deposit ? { deposit } : {}) })
   return { state: st, trades, opened }
+}
+
+/** 入金を除いた資産の伸び（始め=1）。その日の入金は日の始めに入ったとみなす：(資産 − 入金) ÷ 前の日の資産 をかけ合わせる */
+export function paperIndex(history = [], capital) {
+  let prev = capital
+  let v = 1
+  return history.map(h => {
+    const base = prev + (h.deposit || 0)
+    v *= base > 0 ? h.equity / base : 1
+    prev = h.equity
+    return v
+  })
 }
 
 /** 練習口座の成績のまとめ（全体と、デイトレ・スイング・低位株の別） */
@@ -3948,15 +3965,17 @@ export function paperSummary(state, trades = []) {
     g.pnl += t.pnl
     g.sumPct += t.pnlPct
   }
-  let peak = p.capital
+  const idx = paperIndex(state.history, p.capital)
+  let peak = 1
   let maxDd = 0
-  for (const h of state.history) {
-    peak = Math.max(peak, h.equity)
-    maxDd = Math.min(maxDd, (h.equity / peak - 1) * 100)
+  for (const v of idx) {
+    peak = Math.max(peak, v)
+    maxDd = Math.min(maxDd, (v / peak - 1) * 100)
   }
+  const deposits = state.history.reduce((s, h) => s + (h.deposit || 0), 0)
   return {
-    start: state.start, days: state.days.length, capital: p.capital, equity: last?.equity ?? p.capital,
-    return_pct: round(((last?.equity ?? p.capital) / p.capital - 1) * 100, 2), max_drawdown_pct: round(maxDd, 2),
+    start: state.start, days: state.days.length, capital: p.capital, deposits, equity: last?.equity ?? p.capital,
+    return_pct: round(((idx[idx.length - 1] ?? 1) - 1) * 100, 2), max_drawdown_pct: round(maxDd, 2),
     tracks: Object.fromEntries(Object.entries(by).map(([k, g]) => [k, { trades: g.n, win_rate_pct: round(g.win / g.n * 100, 0), pnl: g.pnl, avg_pct: round(g.sumPct / g.n, 2) }]))
   }
 }
