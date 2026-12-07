@@ -1405,7 +1405,8 @@ export function pickBuybacks(rows, universe = null) {
 /** 増配の開示（表題に「増配」があるもの。減配・無配・下方は除く） */
 export function isDividendUpTitle(t) {
   const s = String(t || '')
-  return /増配/.test(s) && !/(減配|無配|下方|訂正)/.test(s)
+  // 12/7 本人の決定：題名に「増配」が無い特別配当・記念配当（配当予想の修正など）も増配に数える。「剰余金の配当」の決定（前に出した予想どおりの確定）は除く
+  return (/増配/.test(s) || (/(特別配当|記念配当)/.test(s) && !/剰余金の配当/.test(s))) && !/(減配|無配|下方|訂正)/.test(s)
 }
 
 /** 株式分割の開示（結果・延期・中止の報告は除く） */

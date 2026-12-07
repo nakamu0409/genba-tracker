@@ -1063,6 +1063,9 @@ describe('企業の行動の開示（自社株買い・増配・株式分割）'
   it('種類を分け、15時以降・決算と別の日だけを選ぶ', () => {
     expect(isDividendUpTitle('配当予想の修正（増配）に関するお知らせ')).toBe(true)
     expect(isDividendUpTitle('配当予想の修正（減配）に関するお知らせ')).toBe(false)
+    expect(isDividendUpTitle('2027年9月期連結業績予想の修正および 配当予想の修正（特別配当）に関するお知らせ')).toBe(true)
+    expect(isDividendUpTitle('配当予想の修正(創業50周年記念配当)に関するお知らせ')).toBe(true)
+    expect(isDividendUpTitle('剰余金の配当(期末配当及び特別配当)の決定に関するお知らせ')).toBe(false)
     expect(isSplitTitle('株式分割及び定款の一部変更に関するお知らせ')).toBe(true)
     const rows = [
       { time: '15:00', code: '1111', name: 'A', title: '剰余金の配当（増配）に関するお知らせ' },
