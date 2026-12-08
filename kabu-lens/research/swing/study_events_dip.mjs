@@ -2,7 +2,7 @@
 // 結果（12/8）：寄指×1.02で買える日401件：寄りで買う +0.24／+0.42（勝ち55%）、寄りから−1% −0.03／−0.45、−2% −0.14／−0.55、−3% −0.06／−0.43。TOPIXの窓−0.5%以下の日91件は向きがそろわない（寄り −0.41／+1.31、−2% −0.52／+1.05）。買えない日366件も寄りから−2% +0.42／−0.02 でそろわない → 下げを待って拾うのは寄りで買うより悪い。採らない
 import { readFileSync } from 'node:fs'
 import { loadAll, mean } from './lib_signals.mjs'
-const hour = JSON.parse(readFileSync('new URL("../day/hour.json", import.meta.url)', 'utf-8'))
+const hour = JSON.parse(readFileSync(new URL('../day/hour.json', import.meta.url), 'utf-8'))
 const D = loadAll({ withSwing: false })
 const { stocks, bench } = D
 const bi = new Map(bench.map((b, i) => [b.date, i]))
