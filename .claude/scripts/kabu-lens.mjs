@@ -1447,12 +1447,11 @@ export function eventGrade(r) {
   if (r.kind === 'buyback' && r.size_pct >= 2 && r.size_pct < 5) marks.push('取得の割合2〜5%')
   if (r.kind === 'buyback' && r.score >= 2) marks.push('良い条件2つ以上')
   if (r.dev25 != null && r.dev25 < 0) marks.push('25日線より下')
-  if (r.close >= 3000) marks.push('株価3,000円以上')
+  // 12/9 本人の希望：「株価3,000円以上」は A の印から外す
   // 12/9：自社株買いの総額が読めないときは心配を確かめられないので A にしない（GO：総額を読めずに A になった）
   const unknownAmt = r.kind === 'buyback' && !r.amount_oku
-  // 12/9 本人の希望：心配が無ければ、良い印（3,000円以上など）が無くても A。良い印は「上乗せの理由」として添えるだけ。B は総額を読めない自社株買いだけ
-  const grade = worries.length ? 'C' : !unknownAmt ? 'A' : 'B'
-  const how = { A: '夜の PTS で上限まで買ってよい', B: 'PTS でも朝の寄指でもよい（PTS なら開示の総額を自分で確かめてから）', C: '朝の寄指だけ（PTS では買わない）' }[grade]
+  const grade = worries.length ? 'C' : marks.length && !unknownAmt ? 'A' : 'B'
+  const how = { A: '夜の PTS で上限まで買ってよい', B: 'PTS でも朝の寄指でもよい', C: '朝の寄指だけ（PTS では買わない）' }[grade]
   return { grade, grade_how: how, grade_marks: marks, grade_worries: worries, ...(unknownAmt && !worries.length ? { grade_note: '自社株買いの総額を読めず、心配を確かめられないので A にしない' } : {}) }
 }
 export function eventExtraSkip(r) {
