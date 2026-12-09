@@ -172,6 +172,10 @@ const bbScore = e => (e.score ?? 0) + ((BBD[`${e.code}|${e.date}|${e.time}`]?.pc
 // bbPurpose（11/27 本人の希望：取得の割合の2%より目的が大事）：自社株買いの PDF（../buyback_pdfs.json）の目的が 株主還元か M&A で、良い条件（e.score、割合を含まない）が1つ以上のものだけ買う（bbSizeRule の代わり）
 let BBP = {}
 try { const { buybackPurpose } = await import('../../../.claude/scripts/kabu-lens.mjs'); const J = JSON.parse(readFileSync(new URL('../buyback_pdfs.json', import.meta.url), 'utf-8')); for (const [k, v] of Object.entries(J)) if (v.text) BBP[k] = buybackPurpose(v.text) } catch { BBP = {} }
+// bbC（12/9 本人の問い：C の自社株買いを考えると勝率は上がるか）：C＝取得の割合10%以上か、総額が20日平均の売買代金より小さい。'skip'＝買わない／'half'＝株数を半分
+const BBAMT = {}
+try { const { parseBuybackPdf } = await import('../../../.claude/scripts/kabu-lens.mjs'); const J = JSON.parse(readFileSync(new URL('../buyback_pdfs.json', import.meta.url), 'utf-8')); for (const [k, v] of Object.entries(J)) if (v.text) { const pb = parseBuybackPdf(v.text); BBAMT[k] = { amt: pb.amount_oku, pct: pb.pct } } } catch {}
+const isBbC = e => { if (e.kind !== 'buyback') return false; const a = BBAMT[`${e.code}|${e.date}`]; const pct = BBD[`${e.code}|${e.date}|${e.time}`]?.pct ?? a?.pct ?? 0; const turn = stocks[e.code]?.turn[e.i]; return pct >= 10 || (a?.amt > 0 && turn > 0 && a.amt * 1e8 < turn) }
 // orderNoMonthly（11/28）：受注の開示のうち「月次の受注実績」（毎月の定例の報告）の日は買わない
 const ORDM = new Set()
 try { const J = JSON.parse(readFileSync(new URL('../irevents_more.json', import.meta.url), 'utf-8')); for (const [c, l] of Object.entries(J)) for (const r of l || []) if (/受注/.test(r.title) && /(月次|月度|受注実績|受注高|受注状況|受注残)/.test(r.title)) ORDM.add(`${c}|${r.date}`) } catch {}
@@ -413,6 +417,7 @@ function run(P) {
         else if (P.bbPurpose === 'nosize2' && e.kind === 'buyback') { if ((e.score ?? 0) < 2) continue }
         else if (P.bbPurpose === 'excl' && e.kind === 'buyback') { const pu = BBP[`${e.code}|${e.date}`]; const pct = BBD[`${e.code}|${e.date}|${e.time}`]?.pct ?? 0; if (bbScore(e) < 2 || ((pu === 'comp' || pu === 'other') && pct < 2)) continue }
         else if (P.bbSizeRule && e.kind === 'buyback' && bbScore(e) < 2) continue
+        if (P.bbC === 'skip' && isBbC(e)) continue
         if (P.evMiss && rnd(`m|${e.code}|${d}`) < P.evMiss / 100) continue
         if (P.noOffering && ((P.noOffering !== 'tost' && offeringNear(e.code, e.date)) || (P.noOffering !== 'offer' && e.kind === 'buyback' && BBD[`${e.code}|${e.date}|${e.time}`]?.method === 'ToSTNeT'))) continue
         const x = barOf(e.code)
@@ -449,7 +454,7 @@ function run(P) {
             }
           }
         }
-        const qty = Math.floor(Math.min(P.evPosPct ? equityPrev * P.evPosPct / 100 : maxPos, cash, cap) / o / 100) * 100
+        const qty = Math.floor(Math.min(P.evPosPct ? equityPrev * P.evPosPct / 100 : maxPos, cash, cap) * (P.bbC === 'half' && isBbC(e) ? 0.5 : 1) / o / 100) * 100
         if (qty < 100) continue
         buys++
         held.add(e.code)
