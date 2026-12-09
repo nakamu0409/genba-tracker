@@ -3423,7 +3423,7 @@ export function orderPlan({ cash: cn, settings = {}, trades = [], events = [], s
       const qty = ok(r.limit) && r.limit > 0 ? lot(Math.min(evCap(r), cash) / r.limit) : 0
       if (qty < 100) { dropped.push({ code: r.code, name: r.name, why: cash < r.limit * 100 ? '現金が足りず100株も買えない' : '100株では上限を超える' }); continue }
       cash -= r.limit * qty
-      const o = { code: r.code, name: r.name, kind: r.kind, qty, limit: r.limit, ...(r.limit_note ? { limit_note: r.limit_note } : {}), small_hot: !!r.small_hot, small_company: !!r.small_company, score: r.score ?? null, why: r.why || [], ...(r.grade ? { grade: r.grade, grade_how: r.grade_how, grade_marks: r.grade_marks || [], grade_worries: r.grade_worries || [] } : {}), cost: Math.round(r.limit * qty), ...(r.kind === 'order' ? { order_monthly: !!r.order_monthly, order_amount_oku: r.order_amount_oku ?? null, order_sales_pct: r.order_sales_pct ?? null } : {}) }
+      const o = { code: r.code, name: r.name, kind: r.kind, qty, limit: r.limit, ...(r.limit_note ? { limit_note: r.limit_note } : {}), small_hot: !!r.small_hot, small_company: !!r.small_company, score: r.score ?? null, why: r.why || [], ...(r.grade ? { grade: r.grade, grade_how: r.grade_how, grade_marks: r.grade_marks || [], grade_worries: r.grade_worries || [] } : {}), ...(r.badge ? { badge: r.badge } : {}), cost: Math.round(r.limit * qty), ...(r.kind === 'order' ? { order_monthly: !!r.order_monthly, order_amount_oku: r.order_amount_oku ?? null, order_sales_pct: r.order_sales_pct ?? null } : {}) }
       if (r.kind === 'split') { const risk = Math.round(r.limit * 0.08 * qty); room -= risk; o.split_risk = risk }
       orders.push(o)
     }
@@ -4848,6 +4848,8 @@ async function main() {
     // 12/1 本人と決定（12/2 直した）：同じ日の株式の売出しは見送る
     for (const r of rows) { const why = eventExtraSkip(r); if (why) { r.skip = true; r.small_hot = false; r.purpose_add = false; r.why = [...(r.why || []), why] } }
     for (const r of rows) if (!r.skip) Object.assign(r, eventGrade(r))
+    // 12/9 本人の希望：決算が良い日の増配（試し）には特別な印「★決算増配」を付ける（見出しの頭と grade_how の頭に出る）
+    for (const r of rows) if (r.kday_trial && !r.skip) { r.badge = '★決算増配（試し）'; r.grade_how = `${r.badge}｜${r.grade_how}` }
     rows.sort((a, b) => (a.skip - b.skip) || (!!a.kday_trial - !!b.kday_trial) || (!!b.small_hot - !!a.small_hot) || (b.skip ? -1 : b.expect_pct) - (a.skip ? -1 : a.expect_pct))
     console.log(JSON.stringify({ date: td.date, total_disclosures: td.total, error: td.error || null, rule: '翌営業日に寄指（limit 以下なら寄りで買う。limit は自社株買い＝終値×1.03（11/25〜）、増配・株式分割・受注＝終値×1.02）。order＝受注（11/25〜。同じ日の引成。いつもの銘柄だけ）。kind: buyback＝自社株買い（同じ日の引成で売る。良い条件＋取得の割合2%以上で2つ以上だけ買い、ほかは skip）、divup＝増配（同じ日の引成）、split＝株式分割（5営業日後の引成）、yutai_end＝株主優待の廃止（記録だけ。skip。11/21〜）。決算と同じ日の発表・立会外の取得は除く。expect_pct＝10年の検証での1回の平均（全体比の%）。small_hot（取得の割合2%以上・20日平均の売買代金3億円未満の自社株買い）を一番上に、あとは expect_pct の大きい順', rows }, null, 2))
     return
