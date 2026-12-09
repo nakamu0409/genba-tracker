@@ -1811,10 +1811,12 @@ describe('夜の候補の A／B／C', () => {
     const { eventGrade } = await import('../../.claude/scripts/kabu-lens.mjs')
     expect(eventGrade({ kind: 'buyback', size_pct: 2.2, score: 2, dev25: 9.7, close: 3080, amount_oku: 40, turnover_avg: 4.36e9 }).grade).toBe('C')
   })
-  it('心配なしで確かな印があれば A、無ければ B', async () => {
+  it('心配が無ければ、良い印が無くても A（12/9 本人の希望）', async () => {
     const { eventGrade } = await import('../../.claude/scripts/kabu-lens.mjs')
     expect(eventGrade({ kind: 'buyback', size_pct: 3, score: 2, dev25: 1, close: 900, amount_oku: 10, turnover_avg: 1e8 }).grade).toBe('A')
-    expect(eventGrade({ kind: 'divup', dev25: 3, close: 1200 }).grade).toBe('B')
+    const g = eventGrade({ kind: 'divup', dev25: 3, close: 1200 })
+    expect(g.grade).toBe('A')
+    expect(g.grade_marks).toEqual([])
     expect(eventGrade({ kind: 'divup', dev25: -2, close: 1200 }).grade).toBe('A')
   })
   it('総額が読めない自社株買いは A にしない（B）', async () => {
