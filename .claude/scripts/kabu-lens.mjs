@@ -1448,9 +1448,11 @@ export function eventGrade(r) {
   if (r.kind === 'buyback' && r.score >= 2) marks.push('良い条件2つ以上')
   if (r.dev25 != null && r.dev25 < 0) marks.push('25日線より下')
   if (r.close >= 3000) marks.push('株価3,000円以上')
-  const grade = worries.length ? 'C' : marks.length ? 'A' : 'B'
+  // 12/9：自社株買いの総額が読めないときは心配を確かめられないので A にしない（GO：総額を読めずに A になった）
+  const unknownAmt = r.kind === 'buyback' && !r.amount_oku
+  const grade = worries.length ? 'C' : marks.length && !unknownAmt ? 'A' : 'B'
   const how = { A: '夜の PTS で上限まで買ってよい', B: 'PTS でも朝の寄指でもよい', C: '朝の寄指だけ（PTS では買わない）' }[grade]
-  return { grade, grade_how: how, grade_marks: marks, grade_worries: worries }
+  return { grade, grade_how: how, grade_marks: marks, grade_worries: worries, ...(unknownAmt && !worries.length ? { grade_note: '自社株買いの総額を読めず、心配を確かめられないので A にしない' } : {}) }
 }
 export function eventExtraSkip(r) {
   if (r.offering) return '同じ日に株式の売出し（大株主の売り。値段が決まるまで重しになりやすい。自社株買いと同時の例は翌日の引けまで平均 −3.8%・4回）'
@@ -1558,7 +1560,8 @@ export function parseBuybackPdf(text) {
   if (per) r.days = Math.round((new Date(+per[4], per[5] - 1, +per[6]) - new Date(+per[1], per[2] - 1, +per[3])) / 864e5)
   // 目的（11/27 本人の希望：取得の割合より目的が大事）：「取得を行う理由」の段落から。comp＝株式報酬・従業員持株など、ma＝株式交換・M&A、return＝株主還元・資本効率、flex＝「機動的な資本政策」だけ、other＝それ以外
   r.purpose = buybackPurpose(t)
-  const amt = t.replace(/([^\x00-\x7F]) (?=[^\x00-\x7F])/g, '$1').match(/取得価額の総額[^0-9\n]{0,20}([0-9][0-9,]*(?:\.[0-9]+)?)\s*(億|百万|千万|万)?円/)
+  // 12/9：「株式の取得価額の／4,000,000,000円（上限）／総額」のように、表の見出しが2行に割れて金額が間に入る形も読む
+  const amt = t.replace(/([^\x00-\x7F])\s+(?=[^\x00-\x7F])/g, '$1').match(/取得価額の(?:総額)?[^0-9]{0,20}?([0-9][0-9,]*(?:\.[0-9]+)?)\s*(億|百万|千万|万)?円/)
   r.amount_oku = amt ? Math.round(Number(amt[1].replace(/,/g, '')) * ({ 億: 1e8, 千万: 1e7, 百万: 1e6, 万: 1e4 }[amt[2]] || 1) / 1e6) / 100 : null
   r.method = /公開買付/.test(t) ? 'TOB' : /ToSTNeT|立会外/.test(t) ? 'ToSTNeT' : /信託/.test(t) ? '信託' : /市場買付|市場における|取引所における/.test(t) ? '市場' : 'その他'
   return r

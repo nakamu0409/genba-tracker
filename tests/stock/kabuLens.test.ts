@@ -1817,6 +1817,17 @@ describe('夜の候補の A／B／C', () => {
     expect(eventGrade({ kind: 'divup', dev25: 3, close: 1200 }).grade).toBe('B')
     expect(eventGrade({ kind: 'divup', dev25: -2, close: 1200 }).grade).toBe('A')
   })
+  it('総額が読めない自社株買いは A にしない（B）', async () => {
+    const { eventGrade } = await import('../../.claude/scripts/kabu-lens.mjs')
+    const g = eventGrade({ kind: 'buyback', size_pct: 2.2, score: 2, dev25: 9.7, close: 3080, amount_oku: null, turnover_avg: 4.36e9 })
+    expect(g.grade).toBe('B')
+    expect(g.grade_note).toBeTruthy()
+  })
+  it('見出しが2行に割れて金額が間に入る総額も読む', () => {
+    const txt = ` (3) 株 式 の 取 得 価 額 の\n                       4,000,000,000 円（上限）\n     総             額\n (4) 取     得   期   間   2026 年 12 月 9 日～2027 年 5 月 31 日`
+    expect(parseBuybackPdf(txt).amount_oku).toBe(40)
+    expect(parseBuybackPdf('取得価額の総額 74億円（上限）').amount_oku).toBe(74)
+  })
   it('第三者割当の表題を見分ける（自己株式の処分・株式報酬は除く）', async () => {
     const { isThirdPartyTitle } = await import('../../.claude/scripts/kabu-lens.mjs')
     expect(isThirdPartyTitle('資本業務提携契約の締結、第三者割当による新株式の発行及び主要株主である筆頭株主の異動に関するお知らせ')).toBe(true)
