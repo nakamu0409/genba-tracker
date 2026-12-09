@@ -1482,19 +1482,25 @@ export function pickEvents(rows, universe = null) {
  * 12/4 本人の希望：決算と同じ日の自社株買い・増配も「参考の候補」として出す（買うかは本人。決まりは変えない）。
  * kind は kday_buyback／kday_divup（答え合わせの組も分ける）。15:00以降・対象の銘柄だけ
  */
-export function pickKdayEvents(rows, universe = null) {
+export function pickKdayEvents(rows, universe = null, divUpCodes = null) {
   const set = universe ? new Set(universe) : null
+  // 12/9：表題が「配当予想の修正」だけで「増配」と書いていない会社（例：決算と同時の「業績予想の修正および配当予想の修正」）は、株探の見出しが「配当を◯円増額」なら増配として拾う
+  const dvu = divUpCodes ? new Set(divUpCodes) : new Set()
   const kessan = new Set(rows.filter(r => /決算短信|決算発表|四半期決算/.test(r.title)).map(r => r.code))
   const out = new Map()
   for (const r of rows) {
     if (r.time < '15:00' || !kessan.has(r.code) || (set && !set.has(r.code))) continue
-    const kind = isBuybackTitle(r.title) ? 'kday_buyback' : isDividendUpTitle(r.title) ? 'kday_divup' : null
+    const kind = isBuybackTitle(r.title) ? 'kday_buyback' : isDividendUpTitle(r.title) || (/配当予想の修正/.test(r.title) && !/(減配|無配|下方|訂正)/.test(r.title) && dvu.has(r.code)) ? 'kday_divup' : null
     if (!kind) continue
     const prev = out.get(r.code)
     if (prev && prev.kind === 'kday_buyback') continue
     out.set(r.code, { code: r.code, name: r.name, time: r.time, title: r.title, kind, pdf: r.pdf || null, kday: true })
   }
   return [...out.values()]
+}
+/** 株探の決算速報の見出しで、配当を増やしたと分かる銘柄（「配当を18円増額修正」「増配」。減額・無配は除く） */
+export function kabutanDivUpCodes(rows = []) {
+  return (rows || []).filter(x => /配当を[^、。]*増額|増配/.test(String(x.title || '')) && !/(減額|減配|無配)/.test(String(x.title || ''))).map(x => x.code)
 }
 /** 決算と同じ日の参考の点（study_event_kessan_day：翌日の寄指×1.02・引けで売る。決算の見出しが良い／悪いで2年の平均%） */
 export function kdayExpect(kind, tone) {
@@ -4712,10 +4718,10 @@ async function main() {
     for (const y of pickYutaiEnd(td.rows, uni)) if (!rows.some(x => x.code === y.code)) rows.push(y)
     // 12/4〜 決算と同じ日の自社株買い・増配は参考の候補（skip）。決算の見出し（株探）を添える
     try {
-      const kd = pickKdayEvents(td.rows, smallMin ? null : uni).filter(k => isTseCode(k.code) && !rows.some(x => x.code === k.code))
+      let kz = { rows: [] }
+      try { kz = await fetchKessan(d) } catch { /* 見出しが取れなくても続ける */ }
+      const kd = pickKdayEvents(td.rows, smallMin ? null : uni, kabutanDivUpCodes(kz.rows)).filter(k => isTseCode(k.code) && !rows.some(x => x.code === k.code))
       if (kd.length) {
-        let kz = { rows: [] }
-        try { kz = await fetchKessan(d) } catch { /* 見出しが取れなくても続ける */ }
         for (const k of kd) {
           const hs = (kz.rows || []).filter(x => x.code === k.code)
           const tone = hs.find(x => x.kind === 'REVISE_UP' || x.kind === 'REVISE_DOWN')?.kind || hs.find(x => x.kind === 'GOOD' || x.kind === 'BAD')?.kind || null

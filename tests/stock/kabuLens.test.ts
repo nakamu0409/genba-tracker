@@ -1835,3 +1835,17 @@ describe('夜の候補の A／B／C', () => {
     expect(isThirdPartyTitle('譲渡制限付株式報酬としての自己株式の処分に関するお知らせ')).toBe(false)
   })
 })
+
+describe('決算と同じ日の「配当予想の修正」', () => {
+  it('株探の見出しが増額なら kday_divup として拾う', async () => {
+    const { pickKdayEvents, kabutanDivUpCodes } = await import('../../.claude/scripts/kabu-lens.mjs')
+    const td = [
+      { code: '5032', name: 'X', time: '15:30', title: '2027年４月期 第２四半期（中間期）決算短信〔日本基準〕（非連結）' },
+      { code: '5032', name: 'X', time: '15:30', title: '通期業績予想の修正および配当予想の修正に関するお知らせ' }
+    ]
+    const codes = kabutanDivUpCodes([{ code: '5032', title: 'エニーカラー、今期経常を230億円に上方修正、配当を18円増額修正' }, { code: '1111', title: 'A社、配当を5円減額' }])
+    expect(codes).toEqual(['5032'])
+    expect(pickKdayEvents(td, null, codes).map(r => r.kind)).toEqual(['kday_divup'])
+    expect(pickKdayEvents(td, null, []).length).toBe(0)
+  })
+})
