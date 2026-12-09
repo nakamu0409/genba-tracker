@@ -1799,3 +1799,27 @@ describe('練習口座の入金', () => {
     expect(idx[1]).toBeCloseTo(0.9 * 1.1)
   })
 })
+
+describe('夜の候補の A／B／C', () => {
+  it('第三者割当とセット・割合10%以上は C', async () => {
+    const { eventGrade } = await import('../../.claude/scripts/kabu-lens.mjs')
+    const g = eventGrade({ kind: 'buyback', third_party: true, size_pct: 11.11, score: 2, dev25: 2, close: 1603, amount_oku: 74, turnover_avg: 2.2e8 })
+    expect(g.grade).toBe('C')
+    expect(g.grade_worries.length).toBe(2)
+  })
+  it('総額が1日の売買代金より小さい自社株買いは C', async () => {
+    const { eventGrade } = await import('../../.claude/scripts/kabu-lens.mjs')
+    expect(eventGrade({ kind: 'buyback', size_pct: 2.2, score: 2, dev25: 9.7, close: 3080, amount_oku: 40, turnover_avg: 4.36e9 }).grade).toBe('C')
+  })
+  it('心配なしで確かな印があれば A、無ければ B', async () => {
+    const { eventGrade } = await import('../../.claude/scripts/kabu-lens.mjs')
+    expect(eventGrade({ kind: 'buyback', size_pct: 3, score: 2, dev25: 1, close: 900, amount_oku: 10, turnover_avg: 1e8 }).grade).toBe('A')
+    expect(eventGrade({ kind: 'divup', dev25: 3, close: 1200 }).grade).toBe('B')
+    expect(eventGrade({ kind: 'divup', dev25: -2, close: 1200 }).grade).toBe('A')
+  })
+  it('第三者割当の表題を見分ける（自己株式の処分・株式報酬は除く）', async () => {
+    const { isThirdPartyTitle } = await import('../../.claude/scripts/kabu-lens.mjs')
+    expect(isThirdPartyTitle('資本業務提携契約の締結、第三者割当による新株式の発行及び主要株主である筆頭株主の異動に関するお知らせ')).toBe(true)
+    expect(isThirdPartyTitle('譲渡制限付株式報酬としての自己株式の処分に関するお知らせ')).toBe(false)
+  })
+})

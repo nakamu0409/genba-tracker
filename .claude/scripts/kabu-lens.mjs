@@ -1431,6 +1431,27 @@ export function isOfferingTitle(t = '') {
   return /売出し|売出に関する|株式売出|募集/.test(t) && !/(訂正|結果|中止|価格等の決定|価格の決定|条件決定|新株予約権|立会外分売)/.test(t)
 }
 /** 12/1：企業の行動を見送る追加の理由（同じ日の株式の売出し）。無ければ null */
+export function isThirdPartyTitle(t = '') {
+  return /(第三者割当|新株式の発行|新株式発行)/.test(t) && !/(自己株式の処分|ストック|株式報酬|譲渡制限付)/.test(t)
+}
+// 12/9 本人と決定：夜の候補に A／B／C の印を付ける（swing/study_cand_score.mjs・study_entry_way.mjs）
+// 心配（検証していない理由。1つでもあれば C）：同じ日に第三者割当・新株の発行／取得の割合10%以上（10年で20回・−4%以下の日が15%）／自社株買いの総額が20日平均の売買代金の1日分より小さい
+// 確かな印（3つの期間そろって良い。1つ以上で A）：自社株買いの取得の割合2〜5%／良い条件2つ以上（割合を含む）／前の日に25日線より下／株価3,000円以上
+// A＝夜の PTS で上限まで買ってよい、B＝PTS でも朝の寄指でもよい、C＝朝の寄指だけ（PTS で買わない。12/9 の決まり）
+export function eventGrade(r) {
+  const worries = []
+  const marks = []
+  if (r.third_party) worries.push('同じ日に第三者割当・新株の発行（割当と自社株買いがセット。検証していない）')
+  if (r.kind === 'buyback' && r.size_pct >= 10) worries.push('取得の割合10%以上（10年で20回だけ・−4%以下で引けた日が15%）')
+  if (r.kind === 'buyback' && r.amount_oku && r.turnover_avg && r.amount_oku * 1e8 < r.turnover_avg) worries.push('自社株買いの総額が1日の売買代金より小さい（買いの勢いが出にくい。検証していない）')
+  if (r.kind === 'buyback' && r.size_pct >= 2 && r.size_pct < 5) marks.push('取得の割合2〜5%')
+  if (r.kind === 'buyback' && r.score >= 2) marks.push('良い条件2つ以上')
+  if (r.dev25 != null && r.dev25 < 0) marks.push('25日線より下')
+  if (r.close >= 3000) marks.push('株価3,000円以上')
+  const grade = worries.length ? 'C' : marks.length ? 'A' : 'B'
+  const how = { A: '夜の PTS で上限まで買ってよい', B: 'PTS でも朝の寄指でもよい', C: '朝の寄指だけ（PTS では買わない）' }[grade]
+  return { grade, grade_how: how, grade_marks: marks, grade_worries: worries }
+}
 export function eventExtraSkip(r) {
   if (r.offering) return '同じ日に株式の売出し（大株主の売り。値段が決まるまで重しになりやすい。自社株買いと同時の例は翌日の引けまで平均 −3.8%・4回）'
   // 12/2：ToSTNeT-3 での取得だけでは見送らない（10年の口座全体で、外すと約−700万。外すのは売出しと同時のときだけ：約+110万・3つの期間とも同じか良い）
@@ -1441,6 +1462,8 @@ export function pickEvents(rows, universe = null) {
   const kessan = new Set(rows.filter(r => /決算短信|決算発表|四半期決算/.test(r.title)).map(r => r.code))
   // 12/1：同じ日に株式の売出し（大株主の売り）を出した会社（森六の例：売出しと ToSTNeT-3 の自社株買いを同時に発表）
   const offering = new Set(rows.filter(r => isOfferingTitle(r.title)).map(r => r.code))
+  // 12/9：同じ日に第三者割当・新株の発行を出した会社（9658 の例：割当と同じ株数を市場で買い戻す自社株買い）。見送りではなく「心配」の印
+  const thirdParty = new Set(rows.filter(r => isThirdPartyTitle(r.title)).map(r => r.code))
   const out = new Map()
   for (const r of rows) {
     if (r.time < '15:00' || kessan.has(r.code) || (set && !set.has(r.code))) continue
@@ -1448,7 +1471,7 @@ export function pickEvents(rows, universe = null) {
     if (!kind) continue
     const prev = out.get(r.code)
     if (prev && (prev.kind === 'buyback' || kind === 'split' || (kind === 'order' && prev.kind !== 'order'))) continue
-    out.set(r.code, { code: r.code, name: r.name, time: r.time, title: r.title, kind, pdf: r.pdf || null, ...(offering.has(r.code) ? { offering: true } : {}) })
+    out.set(r.code, { code: r.code, name: r.name, time: r.time, title: r.title, kind, pdf: r.pdf || null, ...(offering.has(r.code) ? { offering: true } : {}), ...(thirdParty.has(r.code) ? { third_party: true } : {}) })
   }
   return [...out.values()]
 }
@@ -3391,7 +3414,7 @@ export function orderPlan({ cash: cn, settings = {}, trades = [], events = [], s
       const qty = ok(r.limit) && r.limit > 0 ? lot(Math.min(evCap(r), cash) / r.limit) : 0
       if (qty < 100) { dropped.push({ code: r.code, name: r.name, why: cash < r.limit * 100 ? '現金が足りず100株も買えない' : '100株では上限を超える' }); continue }
       cash -= r.limit * qty
-      const o = { code: r.code, name: r.name, kind: r.kind, qty, limit: r.limit, ...(r.limit_note ? { limit_note: r.limit_note } : {}), small_hot: !!r.small_hot, small_company: !!r.small_company, score: r.score ?? null, why: r.why || [], cost: Math.round(r.limit * qty), ...(r.kind === 'order' ? { order_monthly: !!r.order_monthly, order_amount_oku: r.order_amount_oku ?? null, order_sales_pct: r.order_sales_pct ?? null } : {}) }
+      const o = { code: r.code, name: r.name, kind: r.kind, qty, limit: r.limit, ...(r.limit_note ? { limit_note: r.limit_note } : {}), small_hot: !!r.small_hot, small_company: !!r.small_company, score: r.score ?? null, why: r.why || [], ...(r.grade ? { grade: r.grade, grade_how: r.grade_how, grade_marks: r.grade_marks || [], grade_worries: r.grade_worries || [] } : {}), cost: Math.round(r.limit * qty), ...(r.kind === 'order' ? { order_monthly: !!r.order_monthly, order_amount_oku: r.order_amount_oku ?? null, order_sales_pct: r.order_sales_pct ?? null } : {}) }
       if (r.kind === 'split') { const risk = Math.round(r.limit * 0.08 * qty); room -= risk; o.split_risk = risk }
       orders.push(o)
     }
@@ -4809,6 +4832,7 @@ async function main() {
     for (const r of rows) if (uniSet && !uniSet.has(r.code)) { r.small_company = Number(r.turnover_avg) < 1e8; r.why = [...(r.why || []), r.small_company ? '小さい会社（売買代金5,000万〜1億円。11/24から買う）' : 'いつもの銘柄の一覧に無い会社（11/24から買う）'] }
     // 12/1 本人と決定（12/2 直した）：同じ日の株式の売出しは見送る
     for (const r of rows) { const why = eventExtraSkip(r); if (why) { r.skip = true; r.small_hot = false; r.purpose_add = false; r.why = [...(r.why || []), why] } }
+    for (const r of rows) if (!r.skip) Object.assign(r, eventGrade(r))
     rows.sort((a, b) => (a.skip - b.skip) || (!!b.small_hot - !!a.small_hot) || (b.skip ? -1 : b.expect_pct) - (a.skip ? -1 : a.expect_pct))
     console.log(JSON.stringify({ date: td.date, total_disclosures: td.total, error: td.error || null, rule: '翌営業日に寄指（limit 以下なら寄りで買う。limit は自社株買い＝終値×1.03（11/25〜）、増配・株式分割・受注＝終値×1.02）。order＝受注（11/25〜。同じ日の引成。いつもの銘柄だけ）。kind: buyback＝自社株買い（同じ日の引成で売る。良い条件＋取得の割合2%以上で2つ以上だけ買い、ほかは skip）、divup＝増配（同じ日の引成）、split＝株式分割（5営業日後の引成）、yutai_end＝株主優待の廃止（記録だけ。skip。11/21〜）。決算と同じ日の発表・立会外の取得は除く。expect_pct＝10年の検証での1回の平均（全体比の%）。small_hot（取得の割合2%以上・20日平均の売買代金3億円未満の自社株買い）を一番上に、あとは expect_pct の大きい順', rows }, null, 2))
     return
