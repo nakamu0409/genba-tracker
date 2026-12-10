@@ -1594,6 +1594,13 @@ describe('orderPlan（夜の注文票の計算。11/25）', () => {
     expect(r.swing.map(x => x.code)).toEqual(['1111'])
     expect(r.swing_blocked_earnings[0].code).toBe('2222')
   })
+  it('決算と同じ日の増配（12/10 決定）は金額がいつもの半分', () => {
+    const events = [{ code: '7777', name: 'K', kind: 'kday_divup', limit: 1000, skip: false, turnover_avg: 1e8, size_mult: 0.5, badge: '★決算増配', why: [] }]
+    const r = orderPlan({ cash: cn, settings: {}, trades: [], events, scan: null, earnings: {}, today })
+    // 1e8×1.5%=150万 → 1銘柄の上限37万 → 半分の18.5万 → 100株
+    expect(r.events[0].qty).toBe(100)
+    expect(r.events[0].size_mult).toBe(0.5)
+  })
   it('企業の行動の株数（1銘柄の上限・売買代金の1.5%・現金の小さいほう）と、終値が古いときの注意', () => {
     const events = [{ code: '5555', name: 'E', kind: 'buyback', limit: 1000, skip: false, turnover_avg: 1e7, close_date: '2026-11-24', why: [] }, { code: '6666', name: 'F', kind: 'buyback', skip: true, why: ['取得の割合 1.2%（2%未満）'] }]
     const r = orderPlan({ cash: cn, settings: {}, trades: [], events, scan: null, earnings: {}, today })
