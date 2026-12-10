@@ -460,7 +460,9 @@ function run(P) {
             }
           }
         }
-        const qty = Math.floor(Math.min(P.evPosPct ? equityPrev * P.evPosPct / 100 : maxPos, cash, cap) * (P.bbC === 'half' && isBbC(e) ? 0.5 : 1) / o / 100) * 100
+        // kdaySize・kdaySizeHigh（12/10 本人「1.10は怖い」）：決算と同じ日の増配の金額を何倍にするか（kdaySizeHigh は寄りが終値×1.02 を超えた回だけ）
+        const kdayMul = e.kday && e.kind === 'divup' ? (P.kdaySize ?? 1) * (P.kdaySizeHigh && o > e.close * 1.02 ? P.kdaySizeHigh : 1) : 1
+        const qty = Math.floor(Math.min(P.evPosPct ? equityPrev * P.evPosPct / 100 : maxPos, cash, cap) * (P.bbC === 'half' && isBbC(e) ? 0.5 : 1) * kdayMul / o / 100) * 100
         if (qty < 100) continue
         buys++
         held.add(e.code)
