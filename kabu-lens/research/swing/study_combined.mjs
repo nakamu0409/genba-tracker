@@ -403,6 +403,8 @@ function run(P) {
         evList.sort((a, b) => P.evOrder === 'bbdivfirst' ? both(a) - both(b) || hot(a) - hot(b) || evRank(a) - evRank(b) : hot(a) - hot(b) || both(a) - both(b) || evRank(a) - evRank(b))
       }
       else evList.sort((a, b) => evRank(a) - evRank(b))
+      // kdayLast（12/9 の試しと同じ）：決算と同じ日の増配はほかの企業の行動の後に
+      if (P.kdayLast) evList.sort((a, b) => !!a.kday - !!b.kday)
       for (const e of evList) {
         if (buys >= P.dayMax || held.has(e.code)) continue
         // bbPurpose：true＝目的で選ぶ（置き換え）、'add'＝今の決まり（bbScore 2以上）に「還元かM&Aで良い条件1つ以上」を足す、'excl'＝今の決まりから株式報酬・その他で割合2%未満を外す
@@ -428,7 +430,9 @@ function run(P) {
         const isHot = P.bbLimitHot && e.kind === 'buyback' && (BBD[`${e.code}|${e.date}|${e.time}`]?.pct ?? 0) >= 2 && stocks[e.code].turn[e.i] < 3e8
         const lim0 = isHot ? e.close * P.bbLimitHot : e.kind === 'buyback' && bbL ? e.close * bbL : P.evLimit ? e.close * P.evLimit : e.limit
         // bbCLimit（12/9）：C の自社株買いだけ寄指の上限を変える（例 1.02）
-        const lim = P.bbCLimit && isBbC(e) ? Math.min(lim0, e.close * P.bbCLimit) : lim0
+        const lim1 = P.bbCLimit && isBbC(e) ? Math.min(lim0, e.close * P.bbCLimit) : lim0
+        // kdayLimit（12/10 本人の問い：エニーカラー）：決算と同じ日の増配だけ寄指の上限を変える（例 1.10。99＝寄成）
+        const lim = P.kdayLimit && e.kday && e.kind === 'divup' ? e.close * P.kdayLimit : lim1
         if (!x || x.b.h === x.b.l || (x.b.o > lim && !(P.evPts !== undefined && e.kind === 'buyback'))) continue
         if (P.evMinGap !== undefined && e.kind !== 'split' && x.b.o < e.close * (1 + P.evMinGap / 100)) continue
         // evPts（11/28）：自社株買いを発表の夜の PTS で買う（終値×(1+evPts%) で必ず買えたとみる。寄指の上限は見ない）。売りは翌日の引け
