@@ -1773,6 +1773,31 @@ export function parseTanshin(text) {
   return out
 }
 
+/**
+ * 12/10 本人の希望：★決算増配は、決算の中身（短信）も確かめてから候補にする。
+ * tanshin＝parseTanshin の結果（読めなければ null か {error}）、tone＝株探の見出し（GOOD／REVISE_UP／BAD／REVISE_DOWN／null）。
+ * ok：true＝好決算として候補、false＝候補にしない、'check'＝短信を読めず見出しだけ良い（本人が中身を見てから）
+ */
+export function kdayContent(tanshin, tone) {
+  const sg = v => v == null ? '—' : `${v >= 0 ? '+' : ''}${v}%`
+  const a = tanshin && !tanshin.error ? tanshin.actual : null
+  const f = tanshin && !tanshin.error ? tanshin.forecast : null
+  const parts = []
+  if (a) parts.push(`今期${tanshin.kind === 'half' ? '中間' : tanshin.kind === 'quarter' ? 'の四半期まで' : ''}：売上 ${sg(a.salesYoY)}・営業益 ${sg(a.opYoY)}`)
+  if (tanshin?.progressOp != null) parts.push(`通期予想の営業益への進み ${tanshin.progressOp}%`)
+  if (f && f.opYoY != null) parts.push(`通期予想の営業益 ${sg(f.opYoY)}`)
+  if (tanshin?.revised != null) parts.push(`予想の修正 ${tanshin.revised ? '有' : '無'}`)
+  if (tanshin?.eqRatio != null) parts.push(`自己資本比率 ${tanshin.eqRatio}%`)
+  const summary = parts.length ? parts.join('・') : '決算短信を読めず'
+  const worries = []
+  if (f && f.opYoY != null && f.opYoY < 0) worries.push('通期予想は営業減益')
+  if (tone === 'BAD' || tone === 'REVISE_DOWN') return { ok: false, summary, why: '決算の見出しが悪い・下方修正', worries }
+  if (a && a.opYoY != null && a.opYoY < 0) return { ok: false, summary, why: '短信で営業減益（好決算でない）', worries }
+  if (tone === 'GOOD' || tone === 'REVISE_UP') return { ok: a ? true : 'check', summary, why: a ? '決算の見出しが良く、短信も営業増益' : '決算の見出しは良いが短信を読めず（自分で中身を見てから）', worries }
+  if (a && a.opYoY != null && a.opYoY > 0 && (a.salesYoY == null || a.salesYoY >= 0)) return { ok: true, summary, why: '株探の見出しはまだ無いが、短信で増収・営業増益', worries }
+  return { ok: false, summary, why: '好決算と確かめられない', worries }
+}
+
 /** 決算短信の PDF（URL）を落として1ページ目を読む。pdftotext が要る */
 export function fetchTanshin(url) {
   const r = spawnSync('bash', ['-c', 'curl -sSL --fail --max-time 30 "$1" | pdftotext -layout -l 1 - -', '_', url], { encoding: 'utf-8', maxBuffer: 16 * 1024 * 1024 })
@@ -4726,7 +4751,11 @@ async function main() {
         for (const k of kd) {
           const hs = (kz.rows || []).filter(x => x.code === k.code)
           const tone = hs.find(x => x.kind === 'REVISE_UP' || x.kind === 'REVISE_DOWN')?.kind || hs.find(x => x.kind === 'GOOD' || x.kind === 'BAD')?.kind || null
-          rows.push({ ...k, kessan_title: hs.map(x => x.title).join(' / ') || null, kessan_tone: tone })
+          // 12/10 本人の希望：決算の中身（短信の1ページ目）も読む。増配だけ（自社株買いは参考のまま）
+          let tanshin = null
+          const tp = k.kind === 'kday_divup' ? td.rows.find(x => x.code === k.code && x.pdf && /決算短信/.test(x.title) && !/訂正/.test(x.title)) : null
+          if (tp) { try { tanshin = fetchTanshin(tp.pdf) } catch (e) { tanshin = { error: String(e.message || e) } } }
+          rows.push({ ...k, kessan_title: hs.map(x => x.title).join(' / ') || null, kessan_tone: tone, ...(k.kind === 'kday_divup' ? { tanshin } : {}) })
         }
       }
     } catch { /* 参考なので失敗しても続ける */ }
@@ -4784,7 +4813,11 @@ async function main() {
         r.limit = r.close ? tickFloor(r.close * 1.02) : null
         r.expect_pct = kdayExpect(r.kind, r.kessan_tone)
         // 12/9 本人の希望：決算が良い日（見出しが良い・上方修正）の増配は「一応の候補」として注文票に入れる（試し）。順番はほかの企業の行動の後
-        if (r.kind === 'kday_divup' && (r.kessan_tone === 'GOOD' || r.kessan_tone === 'REVISE_UP')) {
+        // 12/10 本人の希望：見出しだけでなく決算短信の中身も確かめる（営業減益なら外す。見出しがまだでも短信で増収・営業増益なら候補）
+        const kc = r.kind === 'kday_divup' ? kdayContent(r.tanshin, r.kessan_tone) : null
+        if (kc) { r.kessan_summary = kc.summary; r.kessan_check = kc.why; if (kc.worries.length) r.kessan_worries = kc.worries }
+        if (kc && kc.ok) {
+          if (kc.ok === 'check') r.kessan_need_look = true
           r.skip = false
           r.reference = false
           r.kday_trial = true
@@ -4795,6 +4828,7 @@ async function main() {
         }
         const tn = { GOOD: '決算は良い', REVISE_UP: '上方修正', BAD: '決算は悪い', REVISE_DOWN: '下方修正' }[r.kessan_tone] || '決算の中身は見出しで分からず'
         r.why = [r.kday_trial ? '決算が良い日の増配（12/10 本人と決定：寄指・夜の PTS とも終値×1.10 まで、金額はいつもの半分。10年の口座全体で3つの期間とも今以上・一番下げはほぼ同じ。窓が+5%を超えても寄り→引けはプラス。ほかの企業の行動の後に入れる）' : '決算と同じ日（参考の候補。決まりの外：10年の口座全体の試算で3つの期間がそろわない）', `${tn}${r.kessan_title ? '：' + r.kessan_title : ''}`, `参考の点：1回の平均 ${r.expect_pct >= 0 ? '+' : ''}${r.expect_pct}%（2年。寄指×${r.kday_trial ? '1.10' : '1.02'}・引けで売る）`]
+        if (kc) r.why.splice(2, 0, `決算の中身：${kc.summary}（${kc.why}${kc.worries.length ? '。心配：' + kc.worries.join('・') : ''}）`)
         r.sell = '買うなら同じ日の大引けで売り（引成は11:30より後に出す）'
       } else if (r.kind === 'yutai_end') {
         r.skip = true
@@ -4854,7 +4888,7 @@ async function main() {
     for (const r of rows) { const why = eventExtraSkip(r); if (why) { r.skip = true; r.small_hot = false; r.purpose_add = false; r.why = [...(r.why || []), why] } }
     for (const r of rows) if (!r.skip) Object.assign(r, eventGrade(r))
     // 12/9 本人の希望：決算が良い日の増配（試し）には特別な印「★決算増配」を付ける（見出しの頭と grade_how の頭に出る）
-    for (const r of rows) if (r.kday_trial && !r.skip) { r.badge = '★決算増配'; r.grade_how = `${r.badge}｜${r.grade_how}（上限は終値×1.10、金額はいつもの半分）` }
+    for (const r of rows) if (r.kday_trial && !r.skip) { r.badge = '★決算増配'; r.grade_how = `${r.badge}｜${r.kessan_need_look ? '短信を読めず：中身を見てから。' : ''}${r.grade_how}（上限は終値×1.10、金額はいつもの半分）｜決算：${r.kessan_summary || '—'}` }
     rows.sort((a, b) => (a.skip - b.skip) || (!!a.kday_trial - !!b.kday_trial) || (!!b.small_hot - !!a.small_hot) || (b.skip ? -1 : b.expect_pct) - (a.skip ? -1 : a.expect_pct))
     console.log(JSON.stringify({ date: td.date, total_disclosures: td.total, error: td.error || null, rule: '翌営業日に寄指（limit 以下なら寄りで買う。limit は自社株買い＝終値×1.03（11/25〜）、増配・株式分割・受注＝終値×1.02）。order＝受注（11/25〜。同じ日の引成。いつもの銘柄だけ）。kind: buyback＝自社株買い（同じ日の引成で売る。良い条件＋取得の割合2%以上で2つ以上だけ買い、ほかは skip）、divup＝増配（同じ日の引成）、split＝株式分割（5営業日後の引成）、yutai_end＝株主優待の廃止（記録だけ。skip。11/21〜）。決算と同じ日の発表・立会外の取得は除く。expect_pct＝10年の検証での1回の平均（全体比の%）。small_hot（取得の割合2%以上・20日平均の売買代金3億円未満の自社株買い）を一番上に、あとは expect_pct の大きい順', rows }, null, 2))
     return
