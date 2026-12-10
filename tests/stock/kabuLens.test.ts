@@ -1894,3 +1894,10 @@ describe('月次の受注速報の中身（12/10 本人：受注は中身まで�
     expect(eventGrade2({ kind: 'order', order_monthly: true, order_yoy: null }).grade).toBe('C')
   })
 })
+
+describe('earnMark（12/10 決算が近いスイングの印）', async () => {
+  const { earnMark } = await import('../../.claude/scripts/kabu-lens.mjs')
+  it('4〜10営業日は◎', () => { expect(earnMark(6, '2026-12-18', false)).toContain('◎決算が近い（12/18決算・あと6営業日') })
+  it('2〜3・11〜20営業日はふつうの印、見込みも書く', () => { expect(earnMark(15, '2027-01-05', true)).toBe('決算が近い（01/05決算（見込み）・あと15営業日）'); expect(earnMark(2, '2026-12-14', false)).toMatch(/^決算が近い/) })
+  it('遠い・分からない・明日は印なし', () => { expect(earnMark(25, '2027-01-20', false)).toBeNull(); expect(earnMark(null, null)).toBeNull(); expect(earnMark(1, '2026-12-11', false)).toBeNull() })
+})

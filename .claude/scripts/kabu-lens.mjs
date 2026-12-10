@@ -2422,6 +2422,17 @@ export function parseKabutanEarningsDate(html) {
   return m ? `${m[1]}-${m[2].padStart(2, '0')}-${m[3].padStart(2, '0')}` : null
 }
 
+/**
+ * スイングの候補の「決算が近い」印（12/10 本人の希望：決算が近い候補に印を付ける。買う・買わないは変えない）。
+ * days＝合図の日（今日）から決算の日までの営業日。swing/study_swing_near_earn.mjs（10年・平均R 前半／後半／直近）：
+ * 反応の日まで5〜10営業日 +0.061／+0.314／+0.349R（全部 +0.055／+0.111／+0.257R）、2〜20営業日 +0.026／+0.288／+0.233R
+ */
+export function earnMark(days, date, estimated) {
+  if (days == null || !date || days < 2 || days > 20) return null
+  const d = `${date.slice(5).replace('-', '/')}決算${estimated ? '（見込み）' : ''}・あと${days}営業日`
+  return days >= 4 && days <= 10 ? `◎決算が近い（${d}。検証で一番良い間合い）` : `決算が近い（${d}）`
+}
+
 /** 営業日（土日だけ除く。祝日は見ない）で、from から to まで何日あるか。過ぎていれば負の数 */
 export function businessDaysBetween(from, to) {
   const a = new Date(from + 'T00:00:00Z')
@@ -3513,13 +3524,13 @@ export function orderPlan({ cash: cn, settings = {}, trades = [], events = [], s
     const qty = lot(Math.min(Math.min(riskOne, Math.max(0, room)) / rps, posCap / limit, cash / limit))
     if (qty < 100) {
       if (rps * 100 > riskOne) tooBig++
-      if (!ref) ref = { code: r.code, name: r.name, kind: r.kind, limit, stop: r.stop, loss_100: Math.round(rps * 100), why: rps * 100 > riskOne ? '100株で1回の損の上限を超える' : room < rps * 100 ? '損の合計の空きが足りない' : '現金が足りない' }
+      if (!ref) ref = { code: r.code, name: r.name, kind: r.kind, limit, stop: r.stop, earn_mark: earnMark(e?.date ? businessDaysBetween(today, e.date) : null, e?.date, e?.estimated), loss_100: Math.round(rps * 100), why: rps * 100 > riskOne ? '100株で1回の損の上限を超える' : room < rps * 100 ? '損の合計の空きが足りない' : '現金が足りない' }
       continue
     }
     room -= rps * qty
     cash -= limit * qty
     const days = e?.date ? businessDaysBetween(today, e.date) : null
-    swOrders.push({ code: r.code, name: r.name, kind: r.kind, score: r.score, qty, limit, stop: r.stop, target: r.target, loss_max: Math.round(rps * qty), earnings: e?.date || null, earnings_estimated: e?.estimated ?? null, earnings_note: days != null && days >= 2 && days <= 3 ? `${e.date.slice(5).replace('-', '/')}決算（またいで持つ）` : null })
+    swOrders.push({ code: r.code, name: r.name, kind: r.kind, score: r.score, qty, limit, stop: r.stop, target: r.target, loss_max: Math.round(rps * qty), earnings: e?.date || null, earnings_estimated: e?.estimated ?? null, earnings_days: days, earn_mark: earnMark(days, e?.date, e?.estimated), earnings_note: earnMark(days, e?.date, e?.estimated) ? earnMark(days, e?.date, e?.estimated) + (days <= 3 ? '（またいで持つ）' : '') : null })
   }
   const swNote = swRows.length === 0 ? 'スイングの候補なし' : swOrders.length ? null : tooBig === swRows.length - blocked.length ? 'どれも100株で1回の損の上限を超える' : room <= 0 ? '損の合計の空きが無い' : '現金・空きが足りない'
   return { today, stale, cash_start: cn.cash, room_start: cn.risk_room, risk_one: riskOne, pos_cap: posCap, bunbai: bnOrders, bunbai_dropped: bnDropped, pts_sells: sells, events: evOrders, events_dropped: evDropped, events_skipped: evSkipped, swing: swOrders, swing_candidates: swRows.length, swing_cut_by_filter: swCut.length, swing_blocked_earnings: blocked, swing_ref: swOrders.length ? null : ref, swing_note: swNote, room_left: Math.round(room), cash_left: Math.round(cash) }
