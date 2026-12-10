@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 // @ts-expect-error 型定義のない .mjs スクリプト
-import { kdayContent, paperIndex, pickKdayEvents, kdayExpect, revupPct, isOfferingTitle, eventExtraSkip, parseRakutenIpo, buybackPurpose, goingConcernFromText, latestTanshinPdf, parseGoingConcern, isOrderTitle, parseOrderPdf, orderSizeNote, isMonthlyOrderTitle, parseBunbaiPage, expectCheck, orderPlan, swingEntryVariants, eventExitVariants, liveStudyDay, mergeLiveStudy, below200, parseBuybackPdf, drawdownStop, nikkeiFutBrief, pickYutaiEnd, isPreHoliday, nextTradingDate, crashSignal, worldBrief, parseTanshin, cashNow, surgePullback, archiveMerge, lowExit, marksOutcomes, mergeMarks, nextDayOutcome, mergeNextDay, parseKabutanFinance, splitFiveMin, paperNew, paperStep, pickSwingToSell, keepEventRow, paperSummary, paperInputOf, paperInputFromFive, paperReplay, isBuybackTitle, tickFloor, pickBuybacks, buybackScore, pickEvents, isDividendUpTitle, isSplitTitle, earningsMomentum, intradayWideDay, mergeIntradayWide, intradayReplay, intradayView, intradayContext, intradayOutcome, mergeIntradayStats, parseDilution, summarizeDilution, afternoonResult, returnCorrelation, candidateRow, signalsReport, consideredOutcome, mergeConsideredStats, summarizeConsideredStats, estimateNextEarnings, parseIrbankHistory, parseMatsuiRanking, parseTdnetList, tagTdnet, kessanOutcome, mergeKessanStats, summarizeKessanStats, classifyKessan, parseKabutanKessanList, businessDaysBetween, parseKabutanEarningsDate, preTradeCheck, analyze, atr, backtest, chaseFeatures, chaseRisk, dipRisk, mergeMoverStats, parseKabutanNews, summarizeMoverStats, ema, evaluateSignal, isTseCode, parseKabutanMovers, parseKabutanRanking, parseKabutanStock, parseYahoo, parseYahooNow, percentRank, rma, rsi, sma, summarize } from '../../.claude/scripts/kabu-lens.mjs'
+import { parseMonthlyOrderPdf, eventGrade as eventGrade2, kdayContent, paperIndex, pickKdayEvents, kdayExpect, revupPct, isOfferingTitle, eventExtraSkip, parseRakutenIpo, buybackPurpose, goingConcernFromText, latestTanshinPdf, parseGoingConcern, isOrderTitle, parseOrderPdf, orderSizeNote, isMonthlyOrderTitle, parseBunbaiPage, expectCheck, orderPlan, swingEntryVariants, eventExitVariants, liveStudyDay, mergeLiveStudy, below200, parseBuybackPdf, drawdownStop, nikkeiFutBrief, pickYutaiEnd, isPreHoliday, nextTradingDate, crashSignal, worldBrief, parseTanshin, cashNow, surgePullback, archiveMerge, lowExit, marksOutcomes, mergeMarks, nextDayOutcome, mergeNextDay, parseKabutanFinance, splitFiveMin, paperNew, paperStep, pickSwingToSell, keepEventRow, paperSummary, paperInputOf, paperInputFromFive, paperReplay, isBuybackTitle, tickFloor, pickBuybacks, buybackScore, pickEvents, isDividendUpTitle, isSplitTitle, earningsMomentum, intradayWideDay, mergeIntradayWide, intradayReplay, intradayView, intradayContext, intradayOutcome, mergeIntradayStats, parseDilution, summarizeDilution, afternoonResult, returnCorrelation, candidateRow, signalsReport, consideredOutcome, mergeConsideredStats, summarizeConsideredStats, estimateNextEarnings, parseIrbankHistory, parseMatsuiRanking, parseTdnetList, tagTdnet, kessanOutcome, mergeKessanStats, summarizeKessanStats, classifyKessan, parseKabutanKessanList, businessDaysBetween, parseKabutanEarningsDate, preTradeCheck, analyze, atr, backtest, chaseFeatures, chaseRisk, dipRisk, mergeMoverStats, parseKabutanNews, summarizeMoverStats, ema, evaluateSignal, isTseCode, parseKabutanMovers, parseKabutanRanking, parseKabutanStock, parseYahoo, parseYahooNow, percentRank, rma, rsi, sma, summarize } from '../../.claude/scripts/kabu-lens.mjs'
 
 type Bar = { date: string, o: number, h: number, l: number, c: number, v: number }
 
@@ -1877,5 +1877,20 @@ describe('kdayContent（12/10 本人の希望：決算増配は短信の中身�
   it('見出しが悪い・下方修正なら外す。通期予想が減益なら心配に', () => {
     expect(kdayContent(t, 'REVISE_DOWN').ok).toBe(false)
     expect(kdayContent({ ...t, forecast: { opYoY: -5 } }, 'GOOD').worries).toEqual(['通期予想は営業減益'])
+  })
+})
+
+describe('月次の受注速報の中身（12/10 本人：受注は中身まで見る）', () => {
+  it('前年同月比の行の最後の%を合計として読む', () => {
+    const t = '2026年11月度 受注速報\n 前年同月比（単月）    80%    130%    79%    91%\n 前年同月比（累計）  92%  139%  96%  103%'
+    expect(parseMonthlyOrderPdf(t).yoy).toBe(91)
+  })
+  it('増減率の書き方は100を足す', () => {
+    expect(parseMonthlyOrderPdf('受注高 前年同月比増減率 5.2%').yoy).toBe(105.2)
+  })
+  it('前年より減った月次は C（PTS では買わない）、読めなければ心配', () => {
+    expect(eventGrade2({ kind: 'order', order_monthly: true, order_yoy: 91 }).grade).toBe('C')
+    expect(eventGrade2({ kind: 'order', order_monthly: true, order_yoy: 112 }).grade).toBe('B')
+    expect(eventGrade2({ kind: 'order', order_monthly: true, order_yoy: null }).grade).toBe('C')
   })
 })

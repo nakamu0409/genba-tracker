@@ -1444,6 +1444,8 @@ export function eventGrade(r) {
   if (r.third_party) worries.push('同じ日に第三者割当・新株の発行（割当と自社株買いがセット。検証していない）')
   if (r.kind === 'buyback' && r.size_pct >= 10) worries.push('取得の割合10%以上（10年で20回だけ・−4%以下で引けた日が15%）')
   if (r.kind === 'buyback' && r.amount_oku && r.turnover_avg && r.amount_oku * 1e8 < r.turnover_avg) worries.push('自社株買いの総額が1日の売買代金より小さい（買いの勢いが出にくい。検証していない）')
+  if (r.kind === 'order' && r.order_monthly && r.order_yoy != null && r.order_yoy < 100) worries.push(`月次の受注が前年より減った（前年同月比 ${r.order_yoy}%。検証していない）`)
+  if (r.kind === 'order' && r.order_monthly && r.order_yoy == null) worries.push('月次の受注速報の中身を読めず（自分で見てから）')
   if (r.kind === 'buyback' && r.size_pct >= 2 && r.size_pct < 5) marks.push('取得の割合2〜5%')
   if (r.kind === 'buyback' && r.score >= 2) marks.push('良い条件2つ以上')
   if (r.dev25 != null && r.dev25 < 0) marks.push('25日線より下')
@@ -1641,6 +1643,28 @@ export function parseOrderPdf(text) {
 /** 受注の開示の題名が「月次の受注実績」か（毎月の定例の報告。受注の大きさとは関係なく出る） */
 export function isMonthlyOrderTitle(t) {
   return /(月次|月度|受注実績|受注高|受注状況|受注残)/.test(String(t || ''))
+}
+
+/**
+ * 月次の受注速報の PDF の文字から「前年同月比」を読む（12/10 本人：受注は中身まで見る）。
+ * 「前年同月比」「前年比」「前年同月」を含む最初の行の、最後の % を合計とみる（例：注文住宅 80%・…・合計 91% → 91）。
+ * 読めなければ null。yoy は前年＝100 の%（91 なら前年より −9%）
+ */
+export function parseMonthlyOrderPdf(text) {
+  const lines = String(text || '').split('\n')
+  for (let i = 0; i < lines.length; i++) {
+    if (!/前年同月比|前年比|前年同月/.test(lines[i])) continue
+    for (const l of [lines[i], lines[i + 1] || '']) {
+      const ps = [...l.matchAll(/(-?[0-9]+(?:\.[0-9]+)?)\s*[%％]/g)].map(m => Number(m[1]))
+      if (ps.length) {
+        const v = ps[ps.length - 1]
+        // 「増減率」の書き方（+5.2% など）なら 100 を足す。100 前後の書き方はそのまま
+        const yoy = /増減|伸び率/.test(l) || v < 30 ? 100 + v : v
+        return { yoy, line: l.trim().replace(/\s+/g, ' ').slice(0, 80) }
+      }
+    }
+  }
+  return { yoy: null, line: null }
 }
 
 /** 受注の大きさの一言（売上の何%か）と、検証の結果の注意 */
@@ -4850,8 +4874,16 @@ async function main() {
         r.skip = false
         // 中身（11/26 本人と決定：注文票に受注金額と売上の割合を出す。買い方は変えない）
         r.order_monthly = isMonthlyOrderTitle(r.title)
-        if (r.order_monthly) r.why = [...(r.why || []), '月次の受注実績（毎月の定例の報告。受注の大きさは分からない）']
-        else if (r.pdf) {
+        if (r.order_monthly) {
+          r.why = [...(r.why || []), '月次の受注実績（毎月の定例の報告。受注の大きさは分からない）']
+          // 12/10 本人：受注は中身まで見る。月次は PDF の「前年同月比」を読み、前年より減った月は心配の印（C：PTS では買わない）
+          if (r.pdf) {
+            const pr = spawnSync('bash', ['-c', 'curl -sSL --fail --max-time 30 "$1" | pdftotext -layout -l 1 - -', '_', r.pdf], { encoding: 'utf-8', maxBuffer: 16 * 1024 * 1024 })
+            const mo = pr.status === 0 ? parseMonthlyOrderPdf(pr.stdout) : { yoy: null }
+            r.order_yoy = mo.yoy
+            r.why = [...r.why, mo.yoy != null ? `受注 前年同月比 ${mo.yoy}%（${mo.yoy >= 100 ? '増えた' : '減った'}。${mo.line}）` : '受注速報の PDF の前年比を読めず（自分で中身を見てから）']
+          }
+        } else if (r.pdf) {
           const pr = spawnSync('bash', ['-c', 'curl -sSL --fail --max-time 30 "$1" | pdftotext -layout -l 2 - -', '_', r.pdf], { encoding: 'utf-8', maxBuffer: 16 * 1024 * 1024 })
           const op = pr.status === 0 ? parseOrderPdf(pr.stdout) : {}
           let sales = op.sales
