@@ -121,6 +121,15 @@ for (const n of [75, 100, 200]) {
   }
 }
 const belowMA = (d, n = 200) => { const k = bi.get(d); return k !== undefined && MAS[n].has(d) && bench[k].c < MAS[n].get(d) }
+// 決算の反応の日（irhist_all.json。15:00 以降は翌営業日）。earnFirst のときだけ読む
+let _REACT = null
+const REACT = () => {
+  if (_REACT) return _REACT
+  _REACT = {}
+  const ir = JSON.parse(readFileSync(new URL('../irhist_all.json', import.meta.url), 'utf-8'))
+  for (const [code, l] of Object.entries(ir)) { const st = stocks[code]; if (!st || !Array.isArray(l)) continue; const set = new Set(); for (const k of l) { if (!k?.date || !/決算短信/.test(k.title || '')) continue; let i = st.idx.get(k.date); if (i === undefined) continue; if ((k.time || '15:00') >= '15:00') i++; set.add(i) } _REACT[code] = set }
+  return _REACT
+}
 // PBR（J-Quants の決算のまとめ。合図の日より前に開示された BPS）
 const BPS = (() => {
   if (!process.env.PBR) return null
@@ -593,6 +602,8 @@ function run(P) {
       if (P.maxPBRSoft) list = list.filter(s => { const v = pbrOf(s); return v === null || v < P.maxPBRSoft }) // 11/29：PBR が分からない（2024-08より前）候補は残す
       if (P.pbrFirst) list.sort((a, b) => (pbrOf(a) ?? 99) - (pbrOf(b) ?? 99))
       if (P.evFirst) list.sort((a, b) => recentEv(b) - recentEv(a))
+      // earnFirst（12/10 本人の問い：決算が近い候補）：[lo, hi] 営業日後に決算の反応の日がある候補を先に。earnOnly なら、それだけを買う
+      if (P.earnFirst) { const nearE = s => { const set = REACT()[s.code]; if (!set) return 1; for (let k = s.i + P.earnFirst[0]; k <= s.i + P.earnFirst[1]; k++) if (set.has(k)) return 0; return 1 }; list.sort((a, b) => nearE(a) - nearE(b)); if (P.earnOnly) list = list.filter(s => nearE(s) === 0) }
       if (P.streakFirst) list.sort((a, b) => streakOf(b) - streakOf(a))
       if (P.streakMin) list = list.filter(s => streakOf(s) >= P.streakMin)
       if (P.avoid) list = list.filter(s => !avoid(stocks[s.code], s.i))
