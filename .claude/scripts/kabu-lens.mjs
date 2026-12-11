@@ -1527,9 +1527,10 @@ export function revupPct(title = '') {
   if (!m) return null
   return m[2] === '倍' ? round((Number(m[1]) - 1) * 100, 1) : Number(m[1])
 }
-// 12/2 本人と決定（12/15 まで試し）：上方修正（増配・自社株買いなど無し）+10〜30% を翌朝の寄指（終値×1.02）で買い、その日の引けで売る。
+// 12/2 本人と決定（試し）：上方修正（増配・自社株買いなど無し）+10〜30% を翌朝の寄指（終値×1.02）で買い、その日の引けで売る。
+// 12/11 本人と決定（本番）：範囲を +10〜20% にして正式な候補に（+20%以上は1件ずつで寄り→引け +0.07／−0.58% と翌朝に織り込み済み。study_revise_accum.mjs）
 // 株探の見出し2年分の口座全体の試算で 直近 137.7→239.2%・10年 約5,544万→約7,032万（範囲は同じ2年で見つけたので試し）
-export const REVUP_TRIAL = { min: 10, max: 30 }
+export const REVUP_TRIAL = { min: 10, max: 20 }
 
 /**
  * 小さめの会社の大きい自社株買いか（取得の割合2%以上・20日平均の売買代金3億円未満）。
@@ -3509,6 +3510,12 @@ export function orderPlan({ cash: cn, settings = {}, trades = [], events = [], s
   const swCut = []
   if (swMaxP || swMaxV) swRows = swRows.filter(r => { const bad = (swMaxP && r.close >= swMaxP) || (swMaxV && r.volRel != null && r.volRel >= swMaxV); if (bad) swCut.push(r.code); return !bad })
   swRows.sort((a, b) => (a.kind === 'GAP' ? 0 : 1) - (b.kind === 'GAP' ? 0 : 1) || (b.score ?? 0) - (a.score ?? 0))
+  // 12/11 本人と決定（本番）：決算まで settings.swingEarnFirst [lo, hi] 営業日の候補を先に買う（10年の口座全体で3つの期間とも今以上。study_combined の earnFirst [2,20]）
+  const ef = Array.isArray(settings.swingEarnFirst) && settings.swingEarnFirst.length === 2 ? settings.swingEarnFirst.map(Number) : null
+  if (ef) {
+    const near = r => { const e = earnings[r.code]; if (!e?.date) return 1; const d = businessDaysBetween(today, e.date); return d != null && d >= ef[0] && d <= ef[1] ? 0 : 1 }
+    swRows = swRows.map((r, i) => [r, near(r), i]).sort((a, b) => a[1] - b[1] || a[2] - b[2]).map(x => x[0])
+  }
   const next = nextTradingDate(today)
   const swOrders = []
   const blocked = []
@@ -4523,7 +4530,9 @@ async function main() {
     const errs = []
     if (bb?.error) errs.push(`企業の行動を確認できず（${bb.error}）`)
     if (scan?.rows) {
-      const top = scan.rows.filter(r => r.pass && r.date === today).sort((a, b) => (a.kind === 'GAP' ? 0 : 1) - (b.kind === 'GAP' ? 0 : 1) || (b.score ?? 0) - (a.score ?? 0)).slice(0, 20)
+      // 決算が近い候補を先に買う決まり（swingEarnFirst）があるときは、決算日を調べる候補を40まで広げる
+      const st0 = dataOf(rd(get('--settings'))) || {}
+      const top = scan.rows.filter(r => r.pass && r.date === today).sort((a, b) => (a.kind === 'GAP' ? 0 : 1) - (b.kind === 'GAP' ? 0 : 1) || (b.score ?? 0) - (a.score ?? 0)).slice(0, Array.isArray(st0.swingEarnFirst) ? 40 : 20)
       for (const r of top) {
         try { earnings[r.code] = await fetchNextEarnings(r.code) } catch (e) { errs.push(`${r.code} の決算日を確認できず`) }
         await sleep(300)
@@ -4764,7 +4773,7 @@ async function main() {
     const uniSet = uni ? new Set(uni) : null
     const td = await fetchTdnet(d)
     let rows = pickEvents(td.rows, smallMin ? null : uni).filter(r => !uniSet || uniSet.has(r.code) || ((r.kind === 'buyback' || r.kind === 'divup') && isTseCode(r.code)))
-    // 12/2〜 試し：上方修正 +10〜30%（同じ日に自社株買い・増配などが無いもの。15時以降）を企業の行動（kind: revup）として足す
+    // 12/11〜 本番：上方修正 +10〜20%（12/2〜12/10 は +10〜30% の試し）（同じ日に自社株買い・増配などが無いもの。15時以降）を企業の行動（kind: revup）として足す
     try {
       const offerSet = new Set((td.rows || []).filter(x => isOfferingTitle(x.title)).map(x => x.code))
       const kz = await fetchKessan(d)
@@ -4874,7 +4883,7 @@ async function main() {
       } else if (r.kind === 'revup') {
         r.skip = false
         r.expect_pct = 0.6
-        r.why = [...(r.why || []), `上方修正 +${r.revise_pct}%（増配なし。12/15 まで試し）`]
+        r.why = [...(r.why || []), `上方修正 +${r.revise_pct}%（増配なし。12/11 から本番）`]
         r.sell = '同じ日の大引けで売り（引成は11:30より後に出す）'
       } else if (r.kind === 'divup') {
         r.skip = false

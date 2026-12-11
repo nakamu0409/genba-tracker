@@ -1589,6 +1589,14 @@ describe('orderPlan（夜の注文票の計算。11/25）', () => {
     expect(r.swing.map(x => x.code)).toEqual(['1111'])
     expect(r.swing_cut_by_filter).toBe(2)
   })
+  it('決算が近い候補を先に（12/11 決定：swingEarnFirst [2,20]）', () => {
+    // 1111 は 12/4 決算（あと7営業日）→ GAP の 2222 より先。決算が遠い・無い候補は今までの順
+    const r = orderPlan({ cash: cn, settings: { dayTradeMax: 5, swingEarnFirst: [2, 20] }, trades: [], events: [], scan, earnings: { 1111: { date: '2026-12-04' }, 2222: { date: '2027-02-10' } }, today })
+    expect(r.swing.map(x => x.code)).toEqual(['1111', '2222'])
+    expect(r.swing[0].earn_mark).toMatch(/◎決算が近い/)
+    const r0 = orderPlan({ cash: cn, settings: { dayTradeMax: 5 }, trades: [], events: [], scan, earnings: { 1111: { date: '2026-12-04' } }, today })
+    expect(r0.swing.map(x => x.code)).toEqual(['2222', '1111'])
+  })
   it('明日が決算の候補は買わない', () => {
     const r = orderPlan({ cash: cn, settings: {}, trades: [], events: [], scan, earnings: { 2222: { date: '2026-11-26' } }, today })
     expect(r.swing.map(x => x.code)).toEqual(['1111'])
