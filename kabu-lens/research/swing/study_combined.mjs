@@ -474,7 +474,8 @@ function run(P) {
           }
         }
         // kdaySize・kdaySizeHigh（12/10 本人「1.10は怖い」）：決算と同じ日の増配の金額を何倍にするか（kdaySizeHigh は寄りが終値×1.02 を超えた回だけ）
-        const kdayMul = e.kday && e.kind === 'divup' ? (P.kdaySize ?? 1) * (P.kdaySizeHigh && o > e.close * 1.02 ? P.kdaySizeHigh : 1) : 1
+        // kdaySizeFri（12/11 本人と出した案の③）：金曜に出た決算と同じ日の増配だけ金額をこの倍に（例 1＝いつもどおり）
+        const kdayMul = e.kday && e.kind === 'divup' ? (P.kdaySizeFri != null && new Date(e.date + 'T00:00:00Z').getUTCDay() === 5 ? P.kdaySizeFri : P.kdaySize ?? 1) * (P.kdaySizeHigh && o > e.close * 1.02 ? P.kdaySizeHigh : 1) : 1
         const qty = Math.floor(Math.min(P.evPosPct ? equityPrev * P.evPosPct / 100 : maxPos, cash, cap) * (P.bbC === 'half' && isBbC(e) ? 0.5 : 1) * kdayMul / o / 100) * 100
         if (qty < 100) continue
         buys++

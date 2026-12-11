@@ -3027,7 +3027,9 @@ export function liveStudyDay(five) {
   const events = []
   for (const b of pin.buybacks || []) {
     if (b.kind !== 'buyback' && b.kind !== 'divup') continue
-    const r = eventExitVariants(five.bars[b.code], { prevClose: pin.ctx?.[b.code]?.prevClose })
+    // 12/11 直した：ctx は {name, ctx: {prevClose…}, turnover} の形。前は pin.ctx[code].prevClose を見ていて、11/25 から1件も数えていなかった
+    const c0 = pin.ctx?.[b.code]
+    const r = eventExitVariants(five.bars[b.code], { prevClose: c0?.ctx?.prevClose ?? c0?.prevClose })
     if (r) events.push({ code: b.code, kind: b.kind, ...r })
   }
   return { date: pin.date, swing, events }

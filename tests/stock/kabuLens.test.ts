@@ -1535,6 +1535,12 @@ describe('今ためているデータで確かめること（11/25〜）', () =>
     expect(st.events.filled).toBe(1)
     expect(mergeLiveStudy(st, d).swing.n).toBe(1)
   })
+  it('liveStudyDay：本当の paperInputOf の形（ctx の中の ctx.prevClose）でも企業の行動を数える（12/11 直した）', () => {
+    const pin = paperInputOf({ date: '2026-11-25', prevDate: '2026-11-24', stocks: { 2222: { name: 'b', bars: [], ctx: { prevClose: 1000, ma25: 990 }, turnover: 2e8 } }, buybacks: [{ code: '2222', kind: 'divup' }] })
+    const d = liveStudyDay({ date: '2026-11-25', bars: { 2222: bars }, paper: pin })
+    expect(d.events.length).toBe(1)
+    expect(d.events[0].filled).toBe(true)
+  })
 })
 
 describe('訂正の開示は企業の行動に数えない（11/25）', () => {
