@@ -203,7 +203,9 @@ try {
 // 12/2：同じ日（前後1日）に株式の売出しを出した会社（irevents の題名）。noOffering で企業の行動から外す（本番の eventExtraSkip と同じ考え）
 const OFFER = (() => { const m = {}; for (const f of ['irevents.json', 'irevents_more.json', 'irevents2.json']) { try { const e = JSON.parse(readFileSync(new URL('../' + f, import.meta.url), 'utf-8')); for (const [c, rows] of Object.entries(e)) for (const r of rows || []) if (/売出し|売出に関する|株式売出|募集/.test(r.title || '') && !/(訂正|結果|中止|価格|条件決定|新株予約権|立会外分売)/.test(r.title)) (m[c] ||= []).push(r.date) } catch {} } return m })()
 const offeringNear = (c, d) => (OFFER[c] || []).some(x => Math.abs(new Date(x) - new Date(d)) <= 864e5)
-const bbScore = e => (e.score ?? 0) + ((BBD[`${e.code}|${e.date}|${e.time}`]?.pct ?? 0) >= 2 ? 1 : 0)
+// bbShortAdd（12/14 本人の問い：ティラドの取得期間が短いのは良いか。study_bb_size：3か月以内は直近 +1.38%、6か月超は3つの期間とも一番弱い）：取得期間が bbShortAdd 日以内なら良い条件を1つ足す
+let BB_SHORT = 0
+const bbScore = e => (e.score ?? 0) + ((BBD[`${e.code}|${e.date}|${e.time}`]?.pct ?? 0) >= 2 ? 1 : 0) + (BB_SHORT && (BBD[`${e.code}|${e.date}|${e.time}`]?.days ?? 999) <= BB_SHORT ? 1 : 0)
 // bbPurpose（11/27 本人の希望：取得の割合の2%より目的が大事）：自社株買いの PDF（../buyback_pdfs.json）の目的が 株主還元か M&A で、良い条件（e.score、割合を含まない）が1つ以上のものだけ買う（bbSizeRule の代わり）
 let BBP = {}
 try { const { buybackPurpose } = await import('../../../.claude/scripts/kabu-lens.mjs'); const J = JSON.parse(readFileSync(new URL('../buyback_pdfs.json', import.meta.url), 'utf-8')); for (const [k, v] of Object.entries(J)) if (v.text) BBP[k] = buybackPurpose(v.text) } catch { BBP = {} }
@@ -329,6 +331,7 @@ function swingDaysFor(P, d) {
   return P.swingDays ?? 40
 }
 function run(P) {
+  BB_SHORT = P.bbShortAdd || 0
   SL = SLIP * (P.slipMult ?? 1)
   let cash = P.capital
   // parkEtf：使っていない現金を毎日の引けで TOPIX 連動ETF に置き、翌朝の買い（企業の行動・スイング）に要る分だけ前の夜のPTSで売る（前の日の終値から parkCost%（既定0.2%）不利）。parkBuffer：資金の何%は現金のまま残すか
@@ -459,6 +462,8 @@ function run(P) {
       for (const e of evList) {
         if (buys >= P.dayMax || held.has(e.code)) continue
         // bbPurpose：true＝目的で選ぶ（置き換え）、'add'＝今の決まり（bbScore 2以上）に「還元かM&Aで良い条件1つ以上」を足す、'excl'＝今の決まりから株式報酬・その他で割合2%未満を外す
+        // bbMaxDays（12/14）：取得期間が bbMaxDays 日より長い自社株買いは買わない（期間が分からないものは買う）
+        if (P.bbMaxDays && e.kind === 'buyback' && (BBD[`${e.code}|${e.date}|${e.time}`]?.days ?? 0) > P.bbMaxDays) continue
         if (P.orderNoMonthly && e.kind === 'order' && ORDM.has(`${e.code}|${e.date}`)) continue
         if (P.orderNoRegular && e.kind === 'order' && ORDREG.has(`${e.code}|${e.date}`)) continue
         if (P.divStrict && e.kind === 'divup' && !/記念|特別|累進|配当方針|株主還元方針/.test(DIVT[`${e.code}|${e.date}`] || '') && (new Date(d) - new Date(pd)) / 864e5 < 3) continue
