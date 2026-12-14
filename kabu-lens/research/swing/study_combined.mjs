@@ -296,6 +296,19 @@ for (const st of Object.values(stocks)) {
     }
   }
 }
+// 売られすぎの5日（12/14 study_bear_styles・study_style_rotation：25日線より10%以上下の株を翌朝買って5日で売ると、下げ相場で3つの期間ともプラス）
+//   合図：終値が25日線×0.9以下・20日平均の売買代金1億円以上・終値300円以上。同じ株は10営業日に1回。並べ方は25日線からの離れの大きい順
+const DP = new Map()
+for (const st of Object.values(stocks)) {
+  const B = st.bars
+  let last = -99, m = 0
+  for (let i = 0; i < B.length; i++) {
+    m += B[i].c; if (i >= 25) m -= B[i - 25].c
+    if (i < 30 || st.turn[i] < 1e8 || B[i].c < 300) continue
+    const dev = B[i].c / (m / 25) - 1
+    if (dev <= -0.1 && i - last > 10) { if (!DP.has(B[i].date)) DP.set(B[i].date, []); DP.get(B[i].date).push({ code: st.code, i, dev, turn: st.turn[i] }); last = i }
+  }
+}
 let SEED = 1
 // 厳しい条件の試算：slipMult（すべりを何倍にするか）・evMiss／swMiss（企業の行動・スイングの買いを何%の確率で買い損ねるか）
 let SL = SLIP
@@ -530,6 +543,15 @@ function run(P) {
         if ((P.crashBigOnly && !c.big) || (P.crashMktOnly && !c.mkt) || (P.crashIdioOnly && c.mkt)) continue
         if (P.crashOpenMax && pos.filter(p => p.track === 'crash').length >= P.crashOpenMax) break
         if (fixed('crash', c.code, P.crashPct ?? 10, 5, 20)) n++
+      }
+    }
+    // 3b. 売られすぎの5日（dip）：dipBear なら前の営業日に 1306 が75日線より下のときだけ。dipPct＝1回の金額（資産の%）、dipMax＝1日に何件、dipOpenMax＝同時に何件、dipSL＝損切り%
+    if (P.tracks.dip && (!P.dipBear || (() => { const g = D.regime.get(pd); return g && g.above75 === false })())) {
+      let n = 0
+      for (const c of (DP.get(pd) || []).slice().sort((a, b) => P.dipOrder === 'turn' ? b.turn - a.turn : a.dev - b.dev)) {
+        if (n >= (P.dipMax ?? 2) || held.has(c.code)) continue
+        if (P.dipOpenMax && pos.filter(p => p.track === 'dip').length >= P.dipOpenMax) break
+        if (fixed('dip', c.code, P.dipPct ?? 10, P.dipDays ?? 5, P.dipSL ?? 20)) n++
       }
     }
     // 4. つられ下げ（今日の寄り）
