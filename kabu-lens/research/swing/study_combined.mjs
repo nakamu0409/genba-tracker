@@ -665,6 +665,8 @@ function run(P) {
       if (P.swVolMax !== undefined) list = list.filter(s => { const B = stocks[s.code].bars; if (s.i < 20) return true; let v = 0; for (let j = s.i - 20; j < s.i; j++) v += B[j].v; return Math.log((B[s.i].v + 1) / (v / 20 + 1)) < P.swVolMax })
       // swKinds：スイングの形をしぼる（['GAP','PULLBACK','BREAKOUT','MOMENTUM'] の一部）
       if (P.swKinds) list = list.filter(s => P.swKinds.includes(s.kind))
+      // swKindsBear（12/14 study_bear_styles：下げ相場で勢いを買うのは3つの期間とも負け）：前の営業日に 1306 が75日線より下なら、スイングの形をこれだけにしぼる
+      if (P.swKindsBear) { const g = D.regime.get(pd); if (g && g.above75 === false) list = list.filter(s => P.swKindsBear.includes(s.kind)) }
       // swCodes：スイングを見る銘柄をしぼる（本番の夜の点検が見ている約170銘柄だけ、など）
       if (P.swCodes) { const set = (P._swSet ||= new Set(P.swCodes)); list = list.filter(s => set.has(s.code)) }
       // shortMax：機関の空売り残高（報告の合計%、計算日の2営業日あとから分かる）が shortMax% 以上の株はスイングで買わない（../supply_short.json が要る）
