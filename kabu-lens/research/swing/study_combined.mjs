@@ -9,7 +9,7 @@
 //  ・etf：TOPIX 連動ETF が1日で −3% 以下 → 翌日の寄りで ETF を資金の20%、20日
 // 期間：10年・前半（〜2021-11-18）・後半（2021-11-19〜2025-11-13）・最後の確認（2025-11-14〜）
 import { readFileSync } from 'node:fs'
-import { loadAll, SLIP, mean, fmt } from './lib_signals.mjs'
+import { loadAll, SLIP, mean, fmt, simulate } from './lib_signals.mjs'
 
 const D = loadAll({ withOrders: !!process.env.ORDERS })
 const { stocks, bench } = D
@@ -86,6 +86,32 @@ if (process.env.REVUP) {
 const EV = byDate(D.events)
 const SU = byDate(D.surge)
 const SW = byDate(D.swing)
+// swPause（12/14 本人の問い：スイングが効かない時期は休む）：スイングの合図全体を今の決まり（3R・40日・窓+2%以内）で回し、
+//   決着した日が今日より前のものの、直近 days 日（暦日）の平均R が th 以下なら、その日はスイングを買わない（minN 回より少なければ判定しない）
+//   mode: 'mkt' なら合図の成績ではなく、前の営業日に 1306 が75日線より下ならスイングを買わない（比べるため）
+const SWDONE = (() => {
+  const a = []
+  for (const s of D.swing) { const B = stocks[s.code].bars; const t = simulate(B, s.i, s.stop, { rMult: 3, maxDays: 40, gapMax: 2 }); if (t) a.push([B[t.x].date, t.r]) }
+  a.sort((x, y) => (x[0] < y[0] ? -1 : x[0] > y[0] ? 1 : 0))
+  const ds = a.map(x => x[0]), cs = [0]
+  for (const x of a) cs.push(cs[cs.length - 1] + x[1])
+  return { ds, cs }
+})()
+const lowerB = (arr, v) => { let lo = 0, hi = arr.length; while (lo < hi) { const m = (lo + hi) >> 1; if (arr[m] < v) lo = m + 1; else hi = m } return lo }
+const pauseMemo = new Map()
+function swPaused(P, d) {
+  const Q = P.swPause
+  if (Q.mode === 'mkt') { const g = D.regime.get(prevOf.get(d)); return !!g && !g.above75 }
+  const key = Q.days + '|' + d
+  let m = pauseMemo.get(key)
+  if (m === undefined) {
+    const from = new Date(new Date(d) - Q.days * 864e5).toISOString().slice(0, 10)
+    const i0 = lowerB(SWDONE.ds, from), i1 = lowerB(SWDONE.ds, d), n = i1 - i0
+    m = { n, r: n ? (SWDONE.cs[i1] - SWDONE.cs[i0]) / n : 0 }
+    pauseMemo.set(key, m)
+  }
+  return m.n >= (Q.minN ?? 100) && m.r <= Q.th
+}
 // 業種（J-Quants の17業種。2024-08 時点の区分を全期間に当てる）
 const SEC = (() => {
   try {
@@ -629,6 +655,7 @@ function run(P) {
       // 損切りを遠くする（2×ATR → 2×ATR×stopWiden。終値からの距離を広げる）
       if (P.stopWiden) list = list.map(s => ({ ...s, stop: s.close - (s.close - s.stop) * P.stopWiden }))
       const max = P.usBear && usBearOn(d) ? 1 : P.soxCut !== undefined && sox20(d) <= P.soxCut ? (P.soxMax ?? 0) : 99
+      if (P.swPause && swPaused(P, d)) list = []
       addRisky('swing', list, max, P.swingR ?? 3, swingDaysFor(P, d), 2)
     }
     bnSell('close')
