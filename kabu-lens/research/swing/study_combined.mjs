@@ -459,7 +459,12 @@ function run(P) {
       else evList.sort((a, b) => evRank(a) - evRank(b))
       // kdayLast（12/9 の試しと同じ）：決算と同じ日の増配はほかの企業の行動の後に
       if (P.kdayLast) evList.sort((a, b) => !!a.kday - !!b.kday)
+      // evDipFirst（12/14 study_ev_tweaks：発表までの5日で −5% 以下だった株は寄り→引け +0.70／+0.67／+0.53% と3つとも良い）：その株を先に（ほかの順はそのまま）
+      // evSkipUp（同じ：前の5日で +10% 以上は −0.97／−0.87／+0.91%）：前の5日で evSkipUp% 以上上げていた株は買わない
+      const r5 = e => { const B = stocks[e.code].bars; return e.i >= 5 ? (B[e.i].c / B[e.i - 5].c - 1) * 100 : 0 }
+      if (P.evDipFirst) evList.sort((a, b) => (r5(a) <= -5 ? 0 : 1) - (r5(b) <= -5 ? 0 : 1))
       for (const e of evList) {
+        if (P.evSkipUp && r5(e) >= P.evSkipUp) continue
         if (buys >= P.dayMax || held.has(e.code)) continue
         // bbPurpose：true＝目的で選ぶ（置き換え）、'add'＝今の決まり（bbScore 2以上）に「還元かM&Aで良い条件1つ以上」を足す、'excl'＝今の決まりから株式報酬・その他で割合2%未満を外す
         // bbMaxDays（12/14）：取得期間が bbMaxDays 日より長い自社株買いは買わない（期間が分からないものは買う）
