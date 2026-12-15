@@ -212,6 +212,8 @@ try { const { buybackPurpose } = await import('../../../.claude/scripts/kabu-len
 // bbC（12/9 本人の問い：C の自社株買いを考えると勝率は上がるか）：C＝取得の割合10%以上か、総額が20日平均の売買代金より小さい。'skip'＝買わない／'half'＝株数を半分
 const BBAMT = {}
 try { const { parseBuybackPdf } = await import('../../../.claude/scripts/kabu-lens.mjs'); const J = JSON.parse(readFileSync(new URL('../buyback_pdfs.json', import.meta.url), 'utf-8')); for (const [k, v] of Object.entries(J)) if (v.text) { const pb = parseBuybackPdf(v.text); BBAMT[k] = { amt: pb.amount_oku, pct: pb.pct } } } catch {}
+let KES = null
+const kdayTone = (code, date) => { KES ||= JSON.parse(readFileSync(new URL('../kessan.json', import.meta.url), 'utf-8')); const t = (KES[code] || []).filter(x => x.t.slice(0, 10) === date).map(x => x.title).join(' '); if (!t) return null; const g = (t.match(/上方修正|上振れ|増益|最高益|黒字浮上|黒字転換/g) || []).length, b = (t.match(/下方修正|下振れ|減益|赤字|減収/g) || []).length; return g > b ? 'good' : b > g ? 'bad' : 'mixed' }
 const isBbC = e => { if (e.kind !== 'buyback') return false; const a = BBAMT[`${e.code}|${e.date}`]; const pct = BBD[`${e.code}|${e.date}|${e.time}`]?.pct ?? a?.pct ?? 0; const turn = stocks[e.code]?.turn[e.i]; return pct >= 10 || (a?.amt > 0 && turn > 0 && a.amt * 1e8 < turn) }
 // orderNoMonthly（11/28）：受注の開示のうち「月次の受注実績」（毎月の定例の報告）の日は買わない
 const ORDM = new Set()
@@ -458,6 +460,10 @@ function run(P) {
       }
       else evList.sort((a, b) => evRank(a) - evRank(b))
       // kdayLast（12/9 の試しと同じ）：決算と同じ日の増配はほかの企業の行動の後に
+      // kdayBbPct（12/15 本人「決算と同じ自社株買いでも内容よければ買いたい」）：決算と同じ日の自社株買いは取得の割合がこの%以上だけ（kdayBbMax で上限も）。kdayBbDip：発表までの5日で −5% 以下だけ
+      // kdayBbGood：決算の見出し（kessan.json・約2年）が良いときだけ（見出しの無い昔の回は買わない＝直近だけ比べられる）
+      if (P.kdayBbGood) for (let q = evList.length - 1; q >= 0; q--) { const x = evList[q]; if (x.kday && x.kind === 'buyback' && kdayTone(x.code, x.date) !== 'good') evList.splice(q, 1) }
+      if (P.kdayBbPct != null || P.kdayBbDip) for (let q = evList.length - 1; q >= 0; q--) { const x = evList[q]; if (!(x.kday && x.kind === 'buyback')) continue; const pc = BBD[`${x.code}|${x.date}|${x.time}`]?.pct ?? 0; const B = stocks[x.code].bars; const r5 = (B[x.i].c / B[x.i - 5].c - 1) * 100; const okP = P.kdayBbPct == null || (pc >= P.kdayBbPct && pc < (P.kdayBbMax ?? 999)); const okD = !P.kdayBbDip || r5 <= -5; if (!(P.kdayBbOr ? okP || okD : okP && okD)) evList.splice(q, 1) }
       if (P.kdayLast) evList.sort((a, b) => !!a.kday - !!b.kday)
       // evDipFirst（12/14 study_ev_tweaks：発表までの5日で −5% 以下だった株は寄り→引け +0.70／+0.67／+0.53% と3つとも良い）：その株を先に（ほかの順はそのまま）
       // evSkipUp（同じ：前の5日で +10% 以上は −0.97／−0.87／+0.91%）：前の5日で evSkipUp% 以上上げていた株は買わない
