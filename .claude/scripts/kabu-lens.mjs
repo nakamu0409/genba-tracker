@@ -3209,14 +3209,40 @@ export function crashSignal(daily) {
 }
 
 /** 練習口座用に、1銘柄の date の日の5分足と、その前の日までの日足から作る場中の前提を取る（いつもの銘柄に無い企業の行動の銘柄を足すため。11/24） */
+/**
+ * 5分足の寄りと引けを、日足の始値・終値（取引所の寄り値・引け値）にそろえる（2026-12-12 本人の指摘で直した）。
+ * Yahoo の5分足は、9:00の足が無い日があり（最初の足が9:05になる）、15:30の引け（板寄せ）も入らない。
+ * そのため練習口座は「寄りで買う」を9:05ごろの値段で、「大引けで売る」を15:25の足の終値で数えていた
+ * （12/11 セプテーニ：本当は寄り491→引け485なのに 483→484 の勝ちと記録。タマホーム：1985→1995 を 1974→1989 と記録）。
+ * 日足が無い・おかしい（前の日の終値から±30%を超える）ときは、そのまま返す（寄りで買う売買は 9:00 の足が無ければしない）。
+ * 場中（日足の今日の足が未確定）は、日足に今日の足が無いので何もしない。
+ */
+export function alignAuction(bars, day, prevClose = null) {
+  if (!bars?.length || !day || !(day.o > 0) || !(day.c > 0)) return bars
+  if (prevClose > 0 && (day.o / prevClose > 1.3 || day.o / prevClose < 0.7)) return bars
+  const out = bars.map(b => ({ ...b }))
+  if (out[0].m === 540) {
+    out[0].o = day.o
+    out[0].h = Math.max(out[0].h, day.o)
+    out[0].l = Math.min(out[0].l, day.o)
+  } else if (out[0].m > 540) {
+    out.unshift({ m: 540, o: day.o, h: day.o, l: day.o, c: day.o, v: 0 })
+  }
+  const last = out[out.length - 1]
+  last.c = day.c
+  last.h = Math.max(last.h, day.c)
+  last.l = Math.min(last.l, day.c)
+  return out
+}
+
 export async function fetchPaperStock(code, name, date) {
   const [five, d] = await Promise.all([
     fetchJson(`https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(code)}.T?range=5d&interval=5m`),
     fetchYahoo(`${code}.T`, '6mo')
   ])
-  const bars = splitFiveMin(five)[date]
-  if (!bars?.length) return null
   const past = d.bars.filter(b => b.date < date)
+  const bars = alignAuction(splitFiveMin(five)[date], d.bars.find(b => b.date === date), past[past.length - 1]?.c)
+  if (!bars?.length) return null
   const turnover = past.slice(-20).reduce((s, b) => s + b.c * b.v, 0) / 20
   return { name: name || d.name, bars, ctx: intradayContext(past), turnover, r20: past.length >= 21 ? round((past[past.length - 1].c / past[past.length - 21].c - 1) * 100, 2) : null }
 }
@@ -3237,6 +3263,11 @@ export async function fetchIntradayWide(list, { date = null, parallel = 8, keepL
         ])
         const days = splitFiveMin(five)
         const dates = Object.keys(days).sort()
+        // 寄り・引けを日足にそろえる（alignAuction。12/12）
+        for (const dt of dates) {
+          const prev = d.bars.filter(b => b.date < dt)
+          days[dt] = alignAuction(days[dt], d.bars.find(b => b.date === dt), prev[prev.length - 1]?.c)
+        }
         if (paper && dates.length) {
           // 練習口座用：いちばん新しい日の5分足と、その前の日までの日足から作る場中の前提
           const ld = dates[dates.length - 1]
@@ -3443,6 +3474,9 @@ export function expectCheck(nextday, cands) {
   return out
 }
 
+/** 12/15 本人と決定（evDipFirst）：発表までの5日で −5% 以下だった企業の行動は先に買う */
+export const isDipFirst = r => ok(r?.r5) && r.r5 <= -5 ? 1 : 0
+
 export function orderPlan({ cash: cn, settings = {}, trades = [], events = [], scan = null, earnings = {}, today, bunbai = null }) {
   const stale = []
   const maxBuys = ok(settings.dayTradeMax) ? settings.dayTradeMax : 5
@@ -3467,7 +3501,8 @@ export function orderPlan({ cash: cn, settings = {}, trades = [], events = [], s
   // 企業の行動（3a）
   // 11/30 本人と試す（12/15 に見直す）：小さめの会社の大きい自社株買いは、寄指の上限を settings.bbLimitHot（例 1.08）倍に（10年の口座全体で3つの期間とも良い。偶然でも出る範囲）
   const hotL = Number(settings.bbLimitHot) || 0
-  const evRows = (events || []).filter(r => !r.skip && !held.has(String(r.code)) && !/訂正/.test(r.title || '')).map(r => hotL && r.kind === 'buyback' && r.small_hot && ok(r.close) ? { ...r, limit: tickFloor(r.close * hotL), limit_note: `小さめの会社の大きい自社株買いは終値×${hotL}（12/15 まで試し）` } : r)
+  // 12/15 本人と決定（evDipFirst）：発表までの5日で −5% 以下の株を先に（ほかの順はそのまま＝安定ソート）
+  const evRows = [...(events || [])].sort((a, b) => isDipFirst(b) - isDipFirst(a)).filter(r => !r.skip && !held.has(String(r.code)) && !/訂正/.test(r.title || '')).map(r => hotL && r.kind === 'buyback' && r.small_hot && ok(r.close) ? { ...r, limit: tickFloor(r.close * hotL), limit_note: `小さめの会社の大きい自社株買いは終値×${hotL}（12/15 まで試し）` } : r)
   for (const r of evRows) if (r.close_date && r.close_date !== today) stale.push(`企業の行動 ${r.name}（${r.code}）の終値が ${r.close_date} の分（今日の分でない）。寄指の値段は今日の終値で出し直す（自社株買い×1.03、ほかは×1.02）`)
   const evCap = r => Math.min(posCap, ok(r.turnover_avg) ? r.turnover_avg * 0.015 : posCap)
   // 自社株買いの現金が足りなければ、含み益の小さいスイングを今夜のPTSで売る（3a'）
@@ -3737,7 +3772,7 @@ export function paperStep(prev, { date, stocks = {}, cands = [], buybacks = [], 
     if (st.positions.some(x => x.code === b.code)) continue
     const s = stocks[b.code]
     const bars = s?.bars
-    if (!bars?.length || bars[0].m > 545 || !(s.ctx?.prevClose > 0)) continue
+    if (!bars?.length || bars[0].m !== 540 || !(s.ctx?.prevClose > 0)) continue // 12/12：9:00 の足（寄り）が無い日は、寄りで買えたか分からないので数えない
     // bbOnlyGapPct（11/25）：自社株買いだけ寄指の上限を変える（本番は3）
     // bbLimitHot（11/30〜 本番と同じ試し）：取得の割合2%以上・売買代金3億円未満の自社株買いは寄指の上限を ×bbLimitHot
     const hotB = p.bbLimitHot && b.kind === 'buyback' && (b.pct ?? 0) >= 2 && (s?.turnover ?? Infinity) < 3e8
@@ -4006,6 +4041,102 @@ export function paperStep(prev, { date, stocks = {}, cands = [], buybacks = [], 
 }
 
 /** 入金を除いた資産の伸び（始め=1）。その日の入金は日の始めに入ったとみなす：(資産 − 入金) ÷ 前の日の資産 をかけ合わせる */
+/**
+ * 練習口座の過去の売買を、日足の始値・終値（本当の寄り値・引け値）で数え直す（2026-12-12 本人の指摘。alignAuction の前の記録を直す）。
+ * trades: paper_trades の data の配列（account が無ければ基本の口座 'base'）。states: {base, aggr, live, live20, events, …} の練習口座の状態。
+ * dailyOf(code): その銘柄の日足 [{date, o, h, l, c}]。
+ * 直すもの：寄りで買う売買の買値（自社株買い・増配・分割・決算後＝始値、スイング・急騰の押し目・急落の反発・つられ下げ・ETF＝始値×(1+滑り)）、
+ *   引けで売る売買の売値（大引け＝終値、期間切れ・◯日目の引け・翌日の引け・連休明けの引け＝終値×(1−滑り)）。
+ *   本当の寄りが寄指の上限（前の日の終値×(1+bbGapPct/swingGapPct %)）を超えていた売買は「買えなかった」として取り消す（void）。
+ * 場中の指値・逆指値・目標で決まった値段は変えない。株数も変えない。
+ * 返り値：{trades: 直した売買（fixed の印つき）, states: 直した口座, report}
+ */
+export function paperRecheck(trades, states, dailyOf) {
+  const r1 = x => Math.round(x * 10) / 10
+  const OPEN_NOSLIP = new Set(['bb', 'split', 'pead'])
+  const OPEN_SLIP = new Set(['swing', 'surge', 'crash', 'tsurare', 'etfdip'])
+  const CLOSE_NOSLIP = new Set(['大引け'])
+  const isCloseSlip = (t) => /期間切れ|日目の引け|翌日の引け|連休明けの引け/.test(t.reason || '') || (t.reason === '大引け' && t.track === 'chase')
+  const bar = (code, date) => (dailyOf(code) || []).find(b => b.date === date) || null
+  const prevBar = (code, date) => { const d = (dailyOf(code) || []).filter(b => b.date < date); return d[d.length - 1] || null }
+  const out = []
+  const shifts = {} // account -> [{date, amount}]
+  const report = { checked: 0, changed: 0, voided: 0, missing: 0, byAccount: {} }
+  const fixEntry = (t, p) => {
+    if (!OPEN_NOSLIP.has(t.track) && !OPEN_SLIP.has(t.track)) return { entry: t.entry }
+    const b = bar(t.code, t.entryDate)
+    if (!b?.o) return null
+    const slip = (p?.slipPct ?? 0.1) / 100
+    const pc = prevBar(t.code, t.entryDate)?.c
+    const gap = t.track === 'swing' ? (p?.swingGapPct ?? 2) : OPEN_NOSLIP.has(t.track) && t.track !== 'pead' ? (p?.bbOnlyGapPct ?? p?.bbGapPct ?? 2) : null
+    const voided = gap !== null && pc > 0 && b.o > tickFloor(pc * (1 + gap / 100))
+    return { entry: r1(OPEN_SLIP.has(t.track) ? b.o * (1 + slip) : b.o), voided, open: b.o, prevClose: pc ?? null }
+  }
+  for (const t0 of trades) {
+    const t = { ...t0 }
+    const acct = t.account || 'base'
+    const p = states[acct]?.params
+    report.checked++
+    const e = fixEntry(t, p)
+    let exit = t.exit
+    if (CLOSE_NOSLIP.has(t.reason) && t.track !== 'chase' || isCloseSlip(t)) {
+      const b = bar(t.code, t.exitDate)
+      if (!b?.c) { report.missing++; out.push(t); continue }
+      exit = r1(isCloseSlip(t) ? b.c * (1 - (p?.slipPct ?? 0.1) / 100) : b.c)
+    }
+    if (!e) { report.missing++; out.push(t); continue }
+    const newPnl = e.voided ? 0 : Math.round((exit - e.entry) * t.qty)
+    const diff = newPnl - (t.pnl ?? 0)
+    if (e.entry === t.entry && exit === t.exit && !e.voided) { out.push(t); continue }
+    t.orig = { entry: t0.entry, exit: t0.exit, pnl: t0.pnl, pnlPct: t0.pnlPct }
+    t.entry = e.entry
+    t.exit = exit
+    t.pnl = newPnl
+    t.pnlPct = e.voided ? 0 : round((exit / e.entry - 1) * 100, 2)
+    if (e.voided) { t.void = true; t.reason = `買えず（寄り${e.open}円が寄指の上限を超え）`; report.voided++ }
+    t.fixed = '12/12 寄り・引けを日足の始値・終値で数え直し'
+    report.changed++
+    ;(shifts[acct] ||= []).push({ date: t.exitDate, amount: diff })
+    const ra = (report.byAccount[acct] ||= { changed: 0, diff: 0 })
+    ra.changed++
+    ra.diff += diff
+    out.push(t)
+  }
+  // 保有中の売買の買値も直す（現金が変わる）
+  const newStates = {}
+  for (const [acct, st0] of Object.entries(states)) {
+    if (!st0) continue
+    const st = JSON.parse(JSON.stringify(st0))
+    const p = st.params
+    for (const pos of st.positions || []) {
+      const e = fixEntry(pos, p)
+      if (!e || e.entry === pos.entry) continue
+      const diff = -Math.round((e.entry - pos.entry) * pos.qty)
+      pos.orig = { entry: pos.entry }
+      pos.entry = e.entry
+      pos.fixed = '12/12 寄りを日足の始値で数え直し'
+      ;(shifts[acct] ||= []).push({ date: pos.entryDate, amount: diff })
+      const ra = (report.byAccount[acct] ||= { changed: 0, diff: 0 })
+      ra.changed++
+      ra.diff += diff
+      report.changed++
+    }
+    for (const sh of shifts[acct] || []) {
+      st.cash = Math.round(st.cash + sh.amount)
+      for (const h of st.history || []) {
+        if (h.date >= sh.date) {
+          h.cash = Math.round((h.cash ?? 0) + sh.amount)
+          h.equity = Math.round((h.equity ?? 0) + sh.amount)
+        }
+        if (h.date === sh.date && typeof h.pnl === 'number') h.pnl = Math.round(h.pnl + sh.amount)
+      }
+    }
+    st.rechecked = '2026-12-12'
+    newStates[acct] = st
+  }
+  return { trades: out, states: newStates, report }
+}
+
 export function paperIndex(history = [], capital) {
   let prev = capital
   let v = 1
@@ -4498,6 +4629,18 @@ async function main() {
   }
   const args = process.argv.slice(2)
   const save = !args.includes('--no-save')
+  // --paper-recheck 入力.json：{trades: [paper_trades の data], states: {base: settings/paper, aggr: …}} を日足で数え直し、{trades, states, report} を出す（12/12）
+  if (args.includes('--paper-recheck')) {
+    const inp = JSON.parse(readFileSync(args[args.indexOf('--paper-recheck') + 1], 'utf8'))
+    const codes = [...new Set([...(inp.trades || []).map(t => t.code), ...Object.values(inp.states || {}).flatMap(s => (s?.positions || []).map(x => x.code))])]
+    const daily = {}
+    for (const c of codes) {
+      try { daily[c] = (await fetchYahoo(`${c}.T`, '6mo')).bars } catch { daily[c] = [] }
+    }
+    const r = paperRecheck(inp.trades || [], inp.states || {}, c => daily[c])
+    console.log(JSON.stringify(r))
+    return
+  }
   const evalAt = args.indexOf('--evaluate')
   if (evalAt >= 0) return evaluateFile(args[evalAt + 1])
   if (args.includes('--ipo') && !args.includes('--order-plan')) {
@@ -4818,6 +4961,8 @@ async function main() {
         r.turnover_avg = b20.length ? Math.round(b20.reduce((a, b) => a + b.c * b.v, 0) / b20.length) : null
         const c25 = y.bars.slice(-25).map(b => b.c)
         r.dev25 = c25.length === 25 ? round((last.c / (c25.reduce((a, b) => a + b, 0) / 25) - 1) * 100, 1) : null
+        // 12/15 本人と決定（evDipFirst）：発表までの5日の騰落（終値どうし）。−5% 以下の株を注文票で先に買う
+        r.r5 = y.bars.length >= 6 ? round((last.c / y.bars[y.bars.length - 6].c - 1) * 100, 1) : null
       } catch (e) {
         r.error = e.message
       }
@@ -4943,7 +5088,9 @@ async function main() {
     for (const r of rows) if (!r.skip) Object.assign(r, eventGrade(r))
     // 12/9 本人の希望：決算が良い日の増配（試し）には特別な印「★決算増配」を付ける（見出しの頭と grade_how の頭に出る）
     for (const r of rows) if (r.kday_trial && !r.skip) { r.badge = '★決算増配'; r.grade_how = `${r.badge}｜${r.kessan_need_look ? '短信を読めず：中身を見てから。' : ''}${r.grade_how}（上限は終値×1.10、金額はいつもの半分）｜決算：${r.kessan_summary || '—'}` }
-    rows.sort((a, b) => (a.skip - b.skip) || (!!a.kday_trial - !!b.kday_trial) || (!!b.small_hot - !!a.small_hot) || (b.skip ? -1 : b.expect_pct) - (a.skip ? -1 : a.expect_pct))
+    // 12/15 本人と決定（evDipFirst）：発表までの5日で −5% 以下の株を一番先に（10年の口座全体で前半・後半・直近とも良い 69.2／91.2／128.2 → 71.4／94.5／133.7%）
+    for (const r of rows) if (!r.skip && isDipFirst(r)) r.why = [...(r.why || []), `発表までの5日で ${r.r5}%（下げていた株を先に買う。12/15〜）`]
+    rows.sort((a, b) => (a.skip - b.skip) || (isDipFirst(b) - isDipFirst(a)) || (!!a.kday_trial - !!b.kday_trial) || (!!b.small_hot - !!a.small_hot) || (b.skip ? -1 : b.expect_pct) - (a.skip ? -1 : a.expect_pct))
     console.log(JSON.stringify({ date: td.date, total_disclosures: td.total, error: td.error || null, rule: '翌営業日に寄指（limit 以下なら寄りで買う。limit は自社株買い＝終値×1.03（11/25〜）、増配・株式分割・受注＝終値×1.02）。order＝受注（11/25〜。同じ日の引成。いつもの銘柄だけ）。kind: buyback＝自社株買い（同じ日の引成で売る。良い条件＋取得の割合2%以上で2つ以上だけ買い、ほかは skip）、divup＝増配（同じ日の引成）、split＝株式分割（5営業日後の引成）、yutai_end＝株主優待の廃止（記録だけ。skip。11/21〜）。決算と同じ日の発表・立会外の取得は除く。expect_pct＝10年の検証での1回の平均（全体比の%）。small_hot（取得の割合2%以上・20日平均の売買代金3億円未満の自社株買い）を一番上に、あとは expect_pct の大きい順', rows }, null, 2))
     return
   }

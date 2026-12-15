@@ -1571,11 +1571,13 @@ section > div[id$="-body"] { display: grid; gap: 10px; min-width: 0; }
     $("paper-empty").hidden = true; $("paper-panel").hidden = false;
     accts.forEach(function (a) {
       var st = a.st, cap = st.params && st.params.capital || 1000000, h = st.history, last = h[h.length - 1];
-      var pk = cap, dd = 0; h.forEach(function (x) { pk = Math.max(pk, x.equity); dd = Math.min(dd, (x.equity / pk - 1) * 100); });
+      // 入金を除いた伸び（始め=1）：(資産 − その日の入金) ÷ 前の日の資産 をかけ合わせる
+      var prevEq = cap, iv = 1, dep = 0; a.idx = h.map(function (x) { var b = prevEq + (x.deposit || 0); iv *= b > 0 ? x.equity / b : 1; prevEq = x.equity; dep += x.deposit || 0; return iv; });
+      var pk = 1, dd = 0; a.idx.forEach(function (v) { pk = Math.max(pk, v); dd = Math.min(dd, (v / pk - 1) * 100); });
       var tr = a.trades.slice().sort(function (x, y) { return String(x.exitDate).localeCompare(String(y.exitDate)) || String(x.id).localeCompare(String(y.id)); });
       var w = tr.filter(function (t) { return t.pnl > 0; }).length, l = tr.filter(function (t) { return t.pnl < 0; }).length;
       var streak = 0, sk = 0; for (var i = tr.length - 1; i >= 0; i--) { var sg = tr[i].pnl > 0 ? 1 : tr[i].pnl < 0 ? -1 : 0; if (!sg) continue; if (!sk) sk = sg; if (sg !== sk) break; streak++; }
-      a.cap = cap; a.ret = (last.equity / cap - 1) * 100;
+      a.cap = cap; a.ret = (a.idx[a.idx.length - 1] - 1) * 100;
       var card = $("pp-" + a.key); card.textContent = "";
       var top = el("div", "pp-top");
       top.appendChild(el("span", "pp-name", a.name));
@@ -1583,7 +1585,9 @@ section > div[id$="-body"] { display: grid; gap: 10px; min-width: 0; }
       card.appendChild(top);
       card.appendChild(el("div", "pp-what", ACCT_WHAT[a.key] || ""));
       card.appendChild(el("div", "pp-eq num " + tone(a.ret), Math.round(last.equity).toLocaleString("ja-JP") + "円"));
-      card.appendChild(el("div", "pp-delta num " + tone(a.ret), yenS(last.equity - cap) + "（" + pc(a.ret) + "）"));
+      card.appendChild(el("div", "pp-delta num " + tone(a.ret), yenS(last.equity - cap - dep) + "（" + pc(a.ret) + "）" + (dep ? "　入金 " + Math.round(dep).toLocaleString("ja-JP") + "円を除く" : "")));
+      var ps = st.positions || [], ur = ps.reduce(function (s, x) { return s + (x.last - x.entry) * x.qty; }, 0);
+      card.appendChild(el("div", "pp-what num " + (ps.length ? tone(ur) : ""), ps.length ? "うち含み損益 " + yenS(ur) + "（保有 " + ps.length + "銘柄）" : "含み損益 —（保有なし）"));
       var dl = el("dl", "pp-stats");
       [["日数", h.length + "日"], ["戦績", w + "勝" + l + "敗"], ["連続", streak ? streak + (sk > 0 ? "連勝" : "連敗") : "—"], ["一番下げた", pc(dd, 1)]].forEach(function (x) { var d = el("div"); d.appendChild(el("dt", "", x[0])); d.appendChild(el("dd", "num", x[1])); dl.appendChild(d); });
       card.appendChild(dl);
@@ -1604,7 +1608,7 @@ section > div[id$="-body"] { display: grid; gap: 10px; min-width: 0; }
     // 資産の競争（始めからの増減%）
     var svg = $("pp-race"); svg.textContent = ""; var ns = "http://www.w3.org/2000/svg";
     var mk = function (tag, at, txt) { var e = document.createElementNS(ns, tag); Object.keys(at).forEach(function (k) { e.setAttribute(k, at[k]); }); if (txt !== undefined) e.textContent = txt; svg.appendChild(e); return e; };
-    var series = accts.map(function (a) { return { key: a.key, pts: [0].concat(a.st.history.map(function (x) { return (x.equity / a.cap - 1) * 100; })), dates: [a.st.start].concat(a.st.history.map(function (x) { return x.date; })) }; });
+    var series = accts.map(function (a) { return { key: a.key, pts: [0].concat(a.idx.map(function (v) { return (v - 1) * 100; })), dates: [a.st.start].concat(a.st.history.map(function (x) { return x.date; })) }; });
     var all = [].concat.apply([0], series.map(function (s) { return s.pts; }));
     var lo = Math.min.apply(null, all), hi = Math.max.apply(null, all), pad = Math.max(0.5, (hi - lo) * 0.15); lo -= pad; hi += pad;
     var L = 34, R = 312, T = 10, B = 104, len = Math.max.apply(null, series.map(function (s) { return s.pts.length; }));
@@ -1919,3 +1923,4 @@ section > div[id$="-body"] { display: grid; gap: 10px; min-width: 0; }
     });
   })();
 </script>
+

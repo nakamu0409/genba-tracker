@@ -718,3 +718,5 @@ node .claude/scripts/kabu-lens.mjs --evaluate signals.json   # 買い候補の�
 - 定期実行のセッションにはリポジトリが無いので、公開のリポジトリをこのブランチで clone して読むだけ（commit しない）。gitignore のデータは記録帳の asset から戻す：research_store の一番新しい doc（12/15 版は値段 12/14 まで・30ファイル。world/ の GSPC・SOX・VIX なども bundle に入れた）→ restore_data.mjs。値段は extend_data.mjs（新しく足した。wide・wide_small・bench1306・world の3つをきのうまで）で足す。データを入れ直すときは pack_data.mjs で分けて asset に上げ、research_store に新しい doc を足す。
 - 土台の設定は記録帳の settings/research_base（資金の額が入るのでコミットしない）。本番の決まりを変えたら、research_base も直す。
 - 次の会話で research_log を読み、結果をこのファイルに写す（合格の案は本人に出す）。
+- **12/15 本人の決定で本番に入れた（ruleVersion 2026-12-15）：evDipFirst**。企業の行動が同じ日に何件も出て現金が足りないとき、発表までの5日（終値どうし）で −5% 以下だった株を先に買う。--buyback の行に r5 を足し、行の並び（skip の次）と orderPlan の evRows の並びで先に置く（isDipFirst）。寄指の値段・株数・売り方は同じ。注文票の why に「発表までの5日で ◯%（下げていた株を先に買う）」。settings/main の ruleLog と settings/research_base（研究の日の土台。cfg に evDipFirst: true）も直した。
+- 12/15 記録帳の kabu-lens.mjs に、12/12 に別のセッションが直接公開した直し（alignAuction：練習口座の5分足の寄り・引けを日足の始値・終値にそろえる。paper の数え直し）が入っていて、git に無かった。3方向でまとめてコミットした。記録帳の控え（ops/trade-ledger.html）も公開中の版にそろえた。
