@@ -1572,7 +1572,10 @@ export function parseBuybackPdf(text) {
   // 12/9：「株式の取得価額の／4,000,000,000円（上限）／総額」のように、表の見出しが2行に割れて金額が間に入る形も読む
   const amt = t.replace(/([^\x00-\x7F])\s+(?=[^\x00-\x7F])/g, '$1').match(/取得価額の(?:総額)?[^0-9]{0,20}?([0-9][0-9,]*(?:\.[0-9]+)?)\s*(億|百万|千万|万)?円/)
   r.amount_oku = amt ? Math.round(Number(amt[1].replace(/,/g, '')) * ({ 億: 1e8, 千万: 1e7, 百万: 1e6, 万: 1e4 }[amt[2]] || 1) / 1e6) / 100 : null
-  r.method = /公開買付/.test(t) ? 'TOB' : /ToSTNeT|立会外/.test(t) ? 'ToSTNeT' : /信託/.test(t) ? '信託' : /市場買付|市場における|取引所における/.test(t) ? '市場' : 'その他'
+  // 12/15 直した：「取得方法」の行があればそこだけで決める（いよぎん：取得方法は市場買付なのに、（ご参考）の「株式報酬制度に係る信託」で '信託' になっていた）
+  const how = (t.match(/取得(?:の)?方法[^\n]*/) || [''])[0]
+  const kind = x => /公開買付/.test(x) ? 'TOB' : /ToSTNeT|立会外/.test(x) ? 'ToSTNeT' : /信託/.test(x) ? '信託' : /市場買付|市場における|取引所における/.test(x) ? '市場' : null
+  r.method = kind(how) ?? kind(t) ?? 'その他'
   return r
 }
 
