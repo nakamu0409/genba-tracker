@@ -5000,6 +5000,8 @@ async function main() {
         r.small_hot = !r.skip && isSmallHotBuyback(r.size_pct, r.turnover_avg)
         if (r.purpose) r.why = [...(r.why || []), PL[r.purpose] + (r.amount_oku ? `・総額 約${r.amount_oku}億円` : '')]
         if (r.small_hot) r.why = [...(r.why || []), '小さめの会社の大きい自社株買い（先に買う）']
+        // 12/16 本人の指摘：夜の点検（settings.bbLimitHot＝1.08）と値段がずれていた。--buyback でも同じ上限を出す（記録帳の settings を変えたらここも合わせる）
+        if (r.small_hot && r.close > 0) { r.limit = tickFloor(r.close * 1.08); r.limit_note = '小さめの会社の大きい自社株買いは終値×1.08（夜の点検と同じ。試し）' }
         r.sell = '同じ日の大引けで売り（楽天の「引け」の成行は11:30より後に出す。朝に出すと前場の引け（11:30）で売れてしまう）'
       } else if (r.kind === 'kday_buyback' || r.kind === 'kday_divup') {
         r.skip = true
@@ -5094,7 +5096,7 @@ async function main() {
     // 12/15 本人と決定（evDipFirst）：発表までの5日で −5% 以下の株を一番先に（10年の口座全体で前半・後半・直近とも良い 69.2／91.2／128.2 → 71.4／94.5／133.7%）
     for (const r of rows) if (!r.skip && isDipFirst(r)) r.why = [...(r.why || []), `発表までの5日で ${r.r5}%（下げていた株を先に買う。12/15〜）`]
     rows.sort((a, b) => (a.skip - b.skip) || (isDipFirst(b) - isDipFirst(a)) || (!!a.kday_trial - !!b.kday_trial) || (!!b.small_hot - !!a.small_hot) || (b.skip ? -1 : b.expect_pct) - (a.skip ? -1 : a.expect_pct))
-    console.log(JSON.stringify({ date: td.date, total_disclosures: td.total, error: td.error || null, rule: '翌営業日に寄指（limit 以下なら寄りで買う。limit は自社株買い＝終値×1.03（11/25〜）、増配・株式分割・受注＝終値×1.02）。order＝受注（11/25〜。同じ日の引成。いつもの銘柄だけ）。kind: buyback＝自社株買い（同じ日の引成で売る。良い条件＋取得の割合2%以上で2つ以上だけ買い、ほかは skip）、divup＝増配（同じ日の引成）、split＝株式分割（5営業日後の引成）、yutai_end＝株主優待の廃止（記録だけ。skip。11/21〜）。決算と同じ日の発表・立会外の取得は除く。expect_pct＝10年の検証での1回の平均（全体比の%）。small_hot（取得の割合2%以上・20日平均の売買代金3億円未満の自社株買い）を一番上に、あとは expect_pct の大きい順', rows }, null, 2))
+    console.log(JSON.stringify({ date: td.date, total_disclosures: td.total, error: td.error || null, rule: '翌営業日に寄指（limit 以下なら寄りで買う。limit は自社株買い＝終値×1.04（11/27〜。小さめの会社の大きい自社株買い＝small_hot は×1.08）、増配・株式分割・受注＝終値×1.02）。order＝受注（11/25〜。同じ日の引成。いつもの銘柄だけ）。kind: buyback＝自社株買い（同じ日の引成で売る。良い条件＋取得の割合2%以上で2つ以上だけ買い、ほかは skip）、divup＝増配（同じ日の引成）、split＝株式分割（5営業日後の引成）、yutai_end＝株主優待の廃止（記録だけ。skip。11/21〜）。決算と同じ日の発表・立会外の取得は除く。expect_pct＝10年の検証での1回の平均（全体比の%）。small_hot（取得の割合2%以上・20日平均の売買代金3億円未満の自社株買い）を一番上に、あとは expect_pct の大きい順', rows }, null, 2))
     return
   }
   if (args.includes('--scan-now')) {
