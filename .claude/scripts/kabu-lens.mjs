@@ -5088,6 +5088,8 @@ async function main() {
       } catch { /* PTS が取れなくても続ける */ }
     }
     for (const r of rows) if (uniSet && !uniSet.has(r.code)) { r.small_company = Number(r.turnover_avg) < 1e8; r.why = [...(r.why || []), r.small_company ? '小さい会社（売買代金5,000万〜1億円。11/24から買う）' : 'いつもの銘柄の一覧に無い会社（11/24から買う）'] }
+    // 12/17：--universe なしで動かすと売買代金5,000万円未満の会社が残り、決まりの候補に見えてしまう（イトクロ・ダブスタで2回）。外れることをはっきり出す
+    if (!uniSet) for (const r of rows) if (['buyback', 'divup', 'revup'].includes(r.kind) && Number(r.turnover_avg) < 5e7) { r.out_of_rule = true; r.why = [...(r.why || []), `決まりの外：20日平均の売買代金 約${Math.round(Number(r.turnover_avg) / 1e4)}万円（5,000万円未満。--universe ありなら出ない）`] }
     // 12/1 本人と決定（12/2 直した）：同じ日の株式の売出しは見送る
     for (const r of rows) { const why = eventExtraSkip(r); if (why) { r.skip = true; r.small_hot = false; r.purpose_add = false; r.why = [...(r.why || []), why] } }
     for (const r of rows) if (!r.skip) Object.assign(r, eventGrade(r))
