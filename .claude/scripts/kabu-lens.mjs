@@ -1834,7 +1834,9 @@ export function fetchTanshin(url) {
 }
 
 // 世界の状況（前の夜の米国・半導体・VIX・ドル円・米金利）。10年の検証（research/swing/study_world.mjs）の結果を、朝の目安の言葉にする
-export const WORLD_SYMBOLS = { spx: '^GSPC', sox: '^SOX', vix: '^VIX', jpy: 'JPY=X', tnx: '^TNX', nkf: 'NIY=F' }
+export const US_DOWN_CUT = -2
+export const US_DOWN_MUL = 1.5
+export const WORLD_SYMBOLS = { spx: '^GSPC', sox: '^SOX', vix: '^VIX', jpy: 'JPY=X', tnx: '^TNX', nkf: 'NIY=F', ndq: '^IXIC' }
 
 /** Yahoo の日足を取る（米国はニューヨークの日付、ドル円はロンドンの日付） */
 export async function fetchWorld() {
@@ -1907,12 +1909,14 @@ export function worldBrief(wd, jpDate) {
   const out = {
     date: d,
     asOf: si >= 0 ? wd.spx[si].date : null,
-    spx: chg('spx'), sox: chg('sox'), jpy: chg('jpy'), spx20: chg('spx', 20), vix5: chg('vix', 5),
+    spx: chg('spx'), sox: chg('sox'), ndq: chg('ndq'), jpy: chg('jpy'), spx20: chg('spx', 20), vix5: chg('vix', 5),
     vix: vi >= 0 ? round(wd.vix[vi].c, 1) : null,
     tnx: ti >= 1 ? round(wd.tnx[ti].c - wd.tnx[ti - 1].c, 3) : null,
     nkf: chg('nkf')
   }
   out.usBear = out.spx20 !== null && out.spx20 <= -5
+  // 12/17 本人と決定（本番）：前の夜の NASDAQ が −2% 以下なら、その朝の自社株買い・増配の株数を注文票の qty_usdown（金額×1.5）にする（10年の口座全体で3つの期間とも今以上。study_events_strongday・study_combined の usDownMul 1.5）
+  out.usDown = out.ndq !== null && out.ndq <= US_DOWN_CUT
   const notes = []
   if (out.spx !== null && out.spx <= -2) notes.push('前の夜の S&P500 が大きく下げた：TOPIX は寄りで平均 −1.6% ほど安く始まりやすいが、そのあと引けにかけて戻りやすい（+0.3%）。寄りで投げない')
   else if (out.spx !== null && out.spx <= -1) notes.push('前の夜の S&P500 が下げた：寄りは平均 −0.9% ほど安く始まりやすい')
@@ -3579,6 +3583,16 @@ export function orderPlan({ cash: cn, settings = {}, trades = [], events = [], s
     const days = e?.date ? businessDaysBetween(today, e.date) : null
     swOrders.push({ code: r.code, name: r.name, kind: r.kind, score: r.score, qty, limit, stop: r.stop, target: r.target, loss_max: Math.round(rps * qty), earnings: e?.date || null, earnings_estimated: e?.estimated ?? null, earnings_days: days, earn_mark: earnMark(days, e?.date, e?.estimated), earnings_note: earnMark(days, e?.date, e?.estimated) ? earnMark(days, e?.date, e?.estimated) + (days <= 3 ? '（またいで持つ）' : '') : null })
   }
+  // 12/17 本人と決定：前の夜の NASDAQ が −2% 以下の朝は、自社株買い・増配の金額を ×1.5（朝の株ウォッチが qty_usdown に切り替える）。増やす分は注文票のあとに残る現金から、上の順に
+  { let extra = Math.max(0, cash)
+    for (const o of evOrders) {
+      if (o.kind !== 'buyback' && o.kind !== 'divup') continue
+      const r = evRows.find(x => x.code === o.code && x.kind === o.kind)
+      const base = r ? evCap(r) * (Number(r.size_mult) || 1) : o.cost
+      const q2 = Math.max(o.qty, lot(Math.min(base * US_DOWN_MUL, o.cost + extra) / o.limit))
+      extra -= (q2 - o.qty) * o.limit
+      o.qty_usdown = q2
+    } }
   const swNote = swRows.length === 0 ? 'スイングの候補なし' : swOrders.length ? null : tooBig === swRows.length - blocked.length ? 'どれも100株で1回の損の上限を超える' : room <= 0 ? '損の合計の空きが無い' : '現金・空きが足りない'
   return { today, stale, cash_start: cn.cash, room_start: cn.risk_room, risk_one: riskOne, pos_cap: posCap, bunbai: bnOrders, bunbai_dropped: bnDropped, pts_sells: sells, events: evOrders, events_dropped: evDropped, events_skipped: evSkipped, swing: swOrders, swing_candidates: swRows.length, swing_cut_by_filter: swCut.length, swing_blocked_earnings: blocked, swing_ref: swOrders.length ? null : ref, swing_note: swNote, room_left: Math.round(room), cash_left: Math.round(cash) }
 }

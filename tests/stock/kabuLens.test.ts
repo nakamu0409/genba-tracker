@@ -1609,6 +1609,20 @@ describe('orderPlan（夜の注文票の計算。11/25）', () => {
     expect(r.events.map(x => x.code)).toEqual(['6666'])
     expect(r.events_dropped.map(x => x.code)).toEqual(['5555', '7777'])
   })
+  it('米国が下げた朝の株数（12/17 決定：qty_usdown は自社株買い・増配の金額×1.5、残りの現金まで）', () => {
+    const ev = [
+      { code: '5555', name: 'E', kind: 'buyback', skip: false, limit: 1000, close: 960, close_date: today, turnover_avg: 1e10 },
+      { code: '8888', name: 'H', kind: 'split', skip: false, limit: 1000, close: 980, close_date: today, turnover_avg: 1e10 }
+    ]
+    const r = orderPlan({ cash: { ...cn, cash: 1000000, pos_cap: 200000 }, settings: { dayTradeMax: 5 }, trades: [], events: ev, scan: null, earnings: {}, today })
+    const bb = r.events.find(x => x.code === '5555')
+    expect(bb.qty).toBe(200)
+    expect(bb.qty_usdown).toBe(300)
+    expect(r.events.find(x => x.code === '8888').qty_usdown).toBeUndefined()
+    // 現金が足りなければ増やせる分まで
+    const r2 = orderPlan({ cash: { ...cn, cash: 250000, pos_cap: 200000 }, settings: { dayTradeMax: 5 }, trades: [], events: [ev[0]], scan: null, earnings: {}, today })
+    expect(r2.events[0].qty_usdown).toBe(200)
+  })
   it('スイングのしぼり（11/27）：値段の上限と出来高の倍率', () => {
     const sc = { date: today, rows: scan.rows.map(r => r.code === '2222' ? { ...r, volRel: 2.0 } : r) }
     const r = orderPlan({ cash: cn, settings: { dayTradeMax: 5, swingMaxPrice: 1400, swingMaxVolRel: 1.5 }, trades: [], events: [], scan: sc, earnings: {}, today })
