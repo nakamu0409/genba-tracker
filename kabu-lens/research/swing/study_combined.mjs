@@ -241,6 +241,9 @@ const usBearOn = d => {
   }
   return a >= 20 && spx[a].c / spx[a - 20].c - 1 <= -0.05
 }
+// 12/17（study_events_strongday）：前の晩の NASDAQ の1日の騰落（%）。usDownCut 以下の夜の翌朝は、企業の行動の金額を usDownMul 倍に
+const ixS = (() => { const g = JSON.parse(readFileSync(new URL('../world/IXIC.json', import.meta.url), 'utf-8')).chart.result[0]; return g.timestamp.map((t, i) => ({ date: new Date((t - 5 * 3600) * 1000).toISOString().slice(0, 10), c: g.indicators.quote[0].close[i] })).filter(x => x.c != null) })()
+const ixPrev = d => { let a = -1; for (let lo = 0, hi = ixS.length - 1; lo <= hi;) { const m = (lo + hi) >> 1; if (ixS[m].date < d) { a = m; lo = m + 1 } else hi = m - 1 } return a > 0 ? (ixS[a].c / ixS[a - 1].c - 1) * 100 : null }
 // 半導体（SOX）の20日の騰落（前の米国の日まで）。soxCut：これ以下（%）の日は新しいスイングを soxMax 件まで（2026-11-23 本人の希望で試す）
 const sx = JSON.parse(readFileSync(new URL('../world/SOX.json', import.meta.url), 'utf-8')).chart.result[0]
 // 立会外分売の実績（楽天証券の公開している過去の実績。2016-04〜）：日付 → [{code, price, o, c}]
@@ -531,7 +534,8 @@ function run(P) {
         // kdaySize・kdaySizeHigh（12/10 本人「1.10は怖い」）：決算と同じ日の増配の金額を何倍にするか（kdaySizeHigh は寄りが終値×1.02 を超えた回だけ）
         // kdaySizeFri（12/11 本人と出した案の③）：金曜に出た決算と同じ日の増配だけ金額をこの倍に（例 1＝いつもどおり）
         const kdayMul = e.kday && e.kind === 'divup' ? (P.kdaySizeFri != null && new Date(e.date + 'T00:00:00Z').getUTCDay() === 5 ? P.kdaySizeFri : P.kdaySize ?? 1) * (P.kdaySizeHigh && o > e.close * 1.02 ? P.kdaySizeHigh : 1) : 1
-        const qty = Math.floor(Math.min(P.evPosPct ? equityPrev * P.evPosPct / 100 : maxPos, cash, cap) * (P.bbC === 'half' && isBbC(e) ? 0.5 : 1) * kdayMul / o / 100) * 100
+        const usMul = P.usDownMul && (e.kind === 'buyback' || e.kind === 'divup') && (ixPrev(d) ?? 0) <= (P.usDownCut ?? -2) ? P.usDownMul : 1
+        const qty = Math.floor(Math.min(Math.min(P.evPosPct ? equityPrev * P.evPosPct / 100 : maxPos, cap) * usMul, cash) * (P.bbC === 'half' && isBbC(e) ? 0.5 : 1) * kdayMul / o / 100) * 100
         if (qty < 100) continue
         buys++
         held.add(e.code)
