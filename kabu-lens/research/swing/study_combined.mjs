@@ -677,6 +677,8 @@ function run(P) {
       if (P.streakMin) list = list.filter(s => streakOf(s) >= P.streakMin)
       if (P.avoid) list = list.filter(s => !avoid(stocks[s.code], s.i))
       if (P.maxPrice) list = list.filter(s => stocks[s.code].bars[s.i].c < P.maxPrice)
+      // swMinStop（12/17 本人の問い：SB・NTT のような値動きの小さい大型株はスイング向きでない）：損切りまでの幅（終値−損切り）÷終値 が swMinStop% 未満の候補は買わない（2×ATR なので ATR% の2倍）
+      if (P.swMinStop) list = list.filter(s => (s.close - s.stop) / s.close * 100 >= P.swMinStop)
       // swNoFri（11/28）：週末をはさむ（合図の日から3日以上あく）日はスイングを買わない
       if (P.swNoFri && (new Date(d) - new Date(pd)) / 864e5 >= 3) list = []
       // swMkt5Max（11/26 study_loser_model：相場全体が5日で大きく上げた直後の候補は悪い）：合図の日の 1306 の5日の騰落が swMkt5Max% 以上なら、その日はスイングを買わない
