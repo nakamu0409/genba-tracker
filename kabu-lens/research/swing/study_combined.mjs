@@ -100,7 +100,7 @@ if (process.env.REVUP) {
 // evAmSell（12/18 本人の問い：ノリタケ。自社株買い・増配を前場の引け 11:30 で売る）：'all'＝いつも／'dip'＝11:30 に始値から evAmDip%（既定 −2）以下なら。
 //   60分足（../day/hour.json、2023-11-20〜）がある日だけ。無い日は今までどおり大引け
 let HOUR = null
-const amPx = (code, d) => { if (!HOUR) { try { HOUR = JSON.parse(readFileSync(new URL('../day/hour.json', import.meta.url), 'utf-8')) } catch { HOUR = {} } } const H = HOUR[code]?.[d]; if (!H || H.length < 5) return null; let p = null; for (const b of H) if (b[0] <= 660) p = b[4]; return p }
+const amPx = (code, d, m = 660) => { if (!HOUR) { try { HOUR = JSON.parse(readFileSync(new URL('../day/hour.json', import.meta.url), 'utf-8')) } catch { HOUR = {} } } const H = HOUR[code]?.[d]; if (!H || H.length < 5) return null; let p = null; for (const b of H) if (b[0] <= m) p = b[4]; return p } // evAmMin（12/18）：何時の値段で見るか（540＝10:00〈最初の1時間足の終わり〉、660＝11:30）
 const EV = byDate(D.events)
 const SU = byDate(D.surge)
 const SW = byDate(D.swing)
@@ -599,7 +599,7 @@ function run(P) {
         else if (P.evStop && x.b.l <= o * (1 - P.evStop / 100)) close({ track: e.kind, code: e.code, entry: o, qty }, o * (1 - P.evStop / 100) * (1 - SL), '損切り')
         // evPtsOpenSell（12/18 本人の問い：PTS で買えた日は寄りで売るほうが良い日もある？）：PTS で買った自社株買いは、寄りが終値×(1+evPtsOpenSell%) 以上ならその寄りで売る
         else if (ptsBuy && P.evPtsOpenSell !== undefined && x.b.o >= e.close * (1 + P.evPtsOpenSell / 100)) close({ track: e.kind, code: e.code, entry: o, qty }, x.b.o * (1 - SL), '寄り（PTS で買った分）')
-        else if (P.evAmSell && (e.kind === 'buyback' || e.kind === 'divup') && amPx(e.code, d) !== null && (P.evAmSell === 'all' || (amPx(e.code, d) / o - 1) * 100 <= (P.evAmDip ?? -2))) close({ track: e.kind, code: e.code, entry: o, qty }, amPx(e.code, d) * (1 - SL), '前場の引け')
+        else if (P.evAmSell && (e.kind === 'buyback' || e.kind === 'divup') && amPx(e.code, d, P.evAmMin) !== null && (P.evAmSell === 'all' || (amPx(e.code, d, P.evAmMin) / o - 1) * 100 <= (P.evAmDip ?? -2))) close({ track: e.kind, code: e.code, entry: o, qty }, amPx(e.code, d, P.evAmMin) * (1 - SL), '途中で売る')
         else close({ track: e.kind, code: e.code, entry: o, qty }, x.b.c, '大引け')
       }
     }
