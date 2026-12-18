@@ -5,11 +5,13 @@
 import { readFileSync } from 'node:fs'
 import { loadAll, SPLIT_DATE, SLIP } from './lib_signals.mjs'
 const BBs = '2025-11-14', per = d => (d < SPLIT_DATE ? 0 : d < BBs ? 1 : 2)
-const D = loadAll({ withSwing: false })
+const SMALLX = !!process.env.SMALLX // 小さい会社（取得の割合2%以上・20日売買代金3億円未満）にしぼる。小さい会社のデータも読む
+const D = loadAll({ withSwing: false, ...(SMALLX ? { withSmall: true, evMinTurn: 2e7 } : {}) })
 const { stocks, bench } = D
 const bi = new Map(bench.map((b, i) => [b.date, i]))
 const BBD = JSON.parse(readFileSync(new URL('../bb_detail.json', import.meta.url), 'utf-8'))
-const evs = D.events.filter(e => e.kind === 'buyback').map(e => ({ ...e, det: BBD[`${e.code}|${e.date}|${e.time}`] }))
+const evs = D.events.filter(e => e.kind === 'buyback').map(e => ({ ...e, det: BBD[`${e.code}|${e.date}|${e.time}`] })).filter(e => !SMALLX || ((e.det?.pct ?? 0) >= 2 && stocks[e.code].turn[e.i] < 3e8))
+console.log('対象の自社株買い', evs.length, SMALLX ? '（小さい会社の大きい自社株買いだけ）' : '')
 function run({ X, W, H, STOP = 0, ref = 'close', minPct = 0, minScore = -9, inPeriod = true }) {
   const out = []
   for (const e of evs) {
@@ -48,7 +50,7 @@ for (const ref of ['close', 'high']) for (const X of [0, 3, 5, 8, 12]) for (cons
   const rows = run({ X, W, H, STOP, ref, minPct }); const s = sum(rows)
   res.push({ k: `基準=${ref === 'close' ? '発表日終値' : '発表後の高値'} 下げ${X}% 期間${W}日 保有${H}日 損切${STOP || 'なし'} 割合≥${minPct}%`, a: av(s.g[0].map(r => r.rel)), n0: s.g[0].length, txt: s.txt })
 }
-res.filter(r => r.n0 >= 80).sort((a, b) => b.a - a.a).slice(0, 15).forEach(r => console.log(' ', r.k, '→', r.txt))
+res.filter(r => r.n0 >= (SMALLX ? 30 : 80)).sort((a, b) => b.a - a.a).slice(0, 15).forEach(r => console.log(' ', r.k, '→', r.txt))
 console.log('\n（比べる相手）同じ自社株買いで、下げを待たず発表の2日後の寄りに買った場合')
 for (const H of [5, 10, 20]) { const rows = run({ X: -999, W: 3, H, ref: 'close' }); console.log(`  保有${H}日 → ${sum(rows).txt}`) }
 console.log('\n前半の上位を、すべての期間で（固定した代表）')
