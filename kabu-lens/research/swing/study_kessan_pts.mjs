@@ -27,7 +27,7 @@ for (const [code, list] of Object.entries(K)) {
     const mc = (bench[k1].c / bench[k0].c - 1) * 100, mo = (bench[k1].c / bench[k1].o - 1) * 100
     const hold = {}
     for (const N of [1, 2, 3, 5, 10]) { const y = B[i + N]; if (!y) continue; const k2 = bi.get(y.date); if (k2 === undefined) continue; hold[N] = (y.c / x.o - 1) * 100 - (bench[k2].c / bench[k1].o - 1) * 100 }
-    rows.push({ hold, date: x.date, kind, up, gr, rec: /最高益/.test(T), div: /増配/.test(T), turn: st.turn[i], cc: (x.c / B[i].c - 1) * 100 - mc, gap: (x.o / B[i].c - 1) * 100, oc: (x.c / x.o - 1) * 100 - mo, hi: (x.h / B[i].c - 1) * 100 })
+    rows.push({ ccRaw: (x.c / B[i].c - 1) * 100, hold, date: x.date, kind, up, gr, rec: /最高益/.test(T), div: /増配/.test(T), turn: st.turn[i], cc: (x.c / B[i].c - 1) * 100 - mc, gap: (x.o / B[i].c - 1) * 100, oc: (x.c / x.o - 1) * 100 - mo, hi: (x.h / B[i].c - 1) * 100 })
   }
 }
 const av = a => a.length ? (a.reduce((s, v) => s + v, 0) / a.length).toFixed(2) : '—'
@@ -59,4 +59,32 @@ for (const [nm, f] of [['上方修正 10〜100%（増配なし）', r => !r.div 
   console.log(`\n■ ${nm}：始値で買う（窓ごと）`)
   showH('全部', f)
   for (const [n, lo, hi] of [['窓 0%以下', -99, 0], ['窓 0〜2%', 0, 2], ['窓 2〜5%', 2, 5], ['窓 5〜10%', 5, 10], ['窓 10%超', 10, 999]]) showH(n, r => f(r) && r.gap > lo && r.gap <= hi)
+}
+
+// 12/18 本人の希望：「PTS で終値の +x% までなら買ってよい」の表。PTS で終値×(1+x) で買えたとして、翌日の寄りで売る／引けで売るの平均（そのままの%。1年目／2年目）と勝ち
+// 注意：夜の PTS でその値段で必ず買えたとみる（早い時間ほど近い）。PTS の昔の値段は無いので、この x で実際に買えたかは確かめられない
+{
+  const cats = [
+    ['上方修正 0〜10%', r => !r.div && r.kind === 'REVISE_UP' && r.up < 10],
+    ['上方修正 10〜30%', r => !r.div && r.kind === 'REVISE_UP' && r.up >= 10 && r.up < 30],
+    ['上方修正 30〜100%', r => !r.div && r.kind === 'REVISE_UP' && r.up >= 30 && r.up < 100],
+    ['上方修正 100%以上', r => !r.div && r.kind === 'REVISE_UP' && r.up >= 100],
+    ['最高益＋上方修正10%以上', r => !r.div && r.kind === 'REVISE_UP' && r.rec && r.up >= 10],
+    ['決算と同じ日の増配（良い決算・修正）', r => r.div && (r.kind === 'GOOD' || r.kind === 'REVISE_UP')],
+    ['修正なし・最高益', r => !r.div && r.kind === 'GOOD' && r.rec],
+    ['修正なし・増益50%以上', r => !r.div && r.kind === 'GOOD' && !r.rec && r.gr >= 50]
+  ]
+  const raw = rows // gap・hi は終値からのそのままの%。翌日引けのそのままの% は cc に市場分が引かれているので作り直す
+  console.log('\n■■ PTS で終値+x% で買って翌日に売った場合（そのままの%。1年目／2年目）')
+  for (const [n, f] of cats) {
+    const a = raw.filter(f)
+    console.log(`\n${n}（${a.filter(r => per(r.date) === 0).length}／${a.filter(r => per(r.date) === 1).length}件）`)
+    for (const x of [0, 1, 2, 3, 5, 7, 10]) {
+      const g = [0, 1].map(p => a.filter(r => per(r.date) === p))
+      const sc = g.map(b => b.map(r => ((1 + r.ccRaw / 100) / (1 + x / 100) - 1) * 100 - 0.2))
+      const so = g.map(b => b.map(r => ((1 + r.gap / 100) / (1 + x / 100) - 1) * 100 - 0.2))
+      const w = v => Math.round(v.filter(z => z > 0).length / (v.length || 1) * 100)
+      console.log(`  +${x}%：寄りで売る ${so.map(av).join('／')}（勝ち ${so.map(w).join('／')}%）・引けで売る ${sc.map(av).join('／')}（勝ち ${sc.map(w).join('／')}%）`)
+    }
+  }
 }
