@@ -1308,14 +1308,14 @@ export function kessanPreview(fin) {
   return out
 }
 
-// 2年の検証（study_kessan_pts）から作った「PTS で買ってよい上限」（12/18〜 試し）
+// 2年の検証（study_kessan_pts）から作った「PTS で買ってよい上限」の目安（★決算増配は今の決まりのまま）
 export const KESSAN_PTS_TABLE = [
   { cat: '上方修正 100%以上', max_pct: 4, sell: '翌朝の寄り' },
   { cat: '上方修正 30〜100%', max_pct: 3, sell: '翌朝の寄り' },
   { cat: '最高益＋上方修正 10%以上', max_pct: 2, sell: '翌朝の寄り' },
   { cat: '上方修正 10〜30%', max_pct: 2, sell: '翌日の引け' },
   { cat: '上方修正 0〜10%', max_pct: 1, sell: '翌日の引け' },
-  { cat: '★決算増配（良い決算）', max_pct: 0, sell: '翌日の引け' },
+  { cat: '★決算増配（良い決算）', max_pct: 10, sell: '翌日の引け', note: '今の決まり（終値×1.10まで・金額半分）のまま。2年の検証では終値くらいまでが良かったが、12/18 本人の判断で変えない' },
   { cat: '修正なしの良い決算', max_pct: null, sell: '買わない' }
 ]
 
