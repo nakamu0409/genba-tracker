@@ -83,6 +83,10 @@ if (process.env.REVUP) {
     }
   }
 }
+// evAmSell（12/18 本人の問い：ノリタケ。自社株買い・増配を前場の引け 11:30 で売る）：'all'＝いつも／'dip'＝11:30 に始値から evAmDip%（既定 −2）以下なら。
+//   60分足（../day/hour.json、2023-11-20〜）がある日だけ。無い日は今までどおり大引け
+let HOUR = null
+const amPx = (code, d) => { if (!HOUR) { try { HOUR = JSON.parse(readFileSync(new URL('../day/hour.json', import.meta.url), 'utf-8')) } catch { HOUR = {} } } const H = HOUR[code]?.[d]; if (!H || H.length < 5) return null; let p = null; for (const b of H) if (b[0] <= 660) p = b[4]; return p }
 const EV = byDate(D.events)
 const SU = byDate(D.surge)
 const SW = byDate(D.swing)
@@ -546,6 +550,7 @@ function run(P) {
         if (holdIt) pos.push({ track: e.kind, code: e.code, entryDate: d, entry: o, qty, stop: P.evStop ? o * (1 - P.evStop / 100) : 0, target: Infinity, maxDays: P.evHold, held: 0, last: o })
         else if (e.kind === 'split') pos.push({ track: 'split', code: e.code, entryDate: d, entry: o, qty, stop: o * 0.92, target: Infinity, maxDays: 5, held: 0, last: o })
         else if (P.evStop && x.b.l <= o * (1 - P.evStop / 100)) close({ track: e.kind, code: e.code, entry: o, qty }, o * (1 - P.evStop / 100) * (1 - SL), '損切り')
+        else if (P.evAmSell && (e.kind === 'buyback' || e.kind === 'divup') && amPx(e.code, d) !== null && (P.evAmSell === 'all' || (amPx(e.code, d) / o - 1) * 100 <= (P.evAmDip ?? -2))) close({ track: e.kind, code: e.code, entry: o, qty }, amPx(e.code, d) * (1 - SL), '前場の引け')
         else close({ track: e.kind, code: e.code, entry: o, qty }, x.b.c, '大引け')
       }
     }
