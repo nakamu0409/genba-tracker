@@ -1384,6 +1384,13 @@ export function tickFloor(x) {
   return Math.floor(x / step + 1e-9) * step
 }
 
+/** 東証の呼値（ふつうの銘柄）で、x 以上の一番近い値段にそろえる（逆指値の「この値段以上になったら」に使う） */
+export function tickCeil(x) {
+  if (!ok(x) || x <= 0) return null
+  const step = x <= 3000 ? 1 : x <= 5000 ? 5 : x <= 30000 ? 10 : x <= 50000 ? 50 : x <= 300000 ? 100 : 500
+  return Math.ceil(x / step - 1e-9) * step
+}
+
 /**
  * TDnet の1日分の開示から、翌朝に買う自社株買いを選ぶ。
  * rows: parseTdnetList の rows。universe: 対象にする銘柄コードの配列（売買の多い株）。省略なら全部
@@ -3552,6 +3559,16 @@ export function orderPlan({ cash: cn, settings = {}, trades = [], events = [], s
       cash -= r.limit * qty
       const o = { code: r.code, name: r.name, kind: r.kind, qty, limit: r.limit, ...(r.limit_note ? { limit_note: r.limit_note } : {}), small_hot: !!r.small_hot, small_company: !!r.small_company, score: r.score ?? null, why: r.why || [], ...(r.grade ? { grade: r.grade, grade_how: r.grade_how, grade_marks: r.grade_marks || [], grade_worries: r.grade_worries || [] } : {}), ...(r.badge ? { badge: r.badge } : {}), ...(r.size_mult ? { size_mult: r.size_mult } : {}), cost: Math.round(r.limit * qty), ...(r.kind === 'order' ? { order_monthly: !!r.order_monthly, order_amount_oku: r.order_amount_oku ?? null, order_sales_pct: r.order_sales_pct ?? null } : {}) }
       if (r.kind === 'split') { const risk = Math.round(r.limit * 0.08 * qty); room -= risk; o.split_risk = risk }
+      // 12/18 本人と決定（試し）：★決算増配は、寄りが終値×1.05 以上なら満額（残り半分）。「終値×1.05 以上になったら 指値 limit（終値×1.10）で買う」逆指値を朝の前に出す。
+      //   10年の口座全体：年率 75.9／94.7／160.5% → 78.8／98.9／170.6%・一番下げ −20.0 → −19.8%（study_combined の kdaySizeHigh 2・kdayHighAt 5）。settings.kdayStrongFull が false なら出さない
+      if (r.kday_trial && settings.kdayStrongFull !== false && ok(r.close) && Number(r.size_mult) === 0.5) {
+        const trig = tickCeil(r.close * 1.05)
+        const q2 = trig < r.limit ? lot(Math.min(evCap(r) * 0.5, cash) / r.limit) : 0
+        if (q2 >= 100) {
+          cash -= r.limit * q2
+          o.add_stop = { trigger: trig, limit: r.limit, qty: q2, cost: Math.round(r.limit * q2), note: `寄りが強い（終値×1.05＝${trig}円以上）ときだけ満額にする逆指値（12/18〜 試し）。株価が ${trig}円以上になったら 指値 ${r.limit}円で ${q2}株買う。売りは同じ日の大引け（最初の分と合わせて引成）` }
+        } else o.add_stop_note = '逆指値の残り半分は現金が足りず出せない'
+      }
       orders.push(o)
     }
     return [orders, dropped]
@@ -5129,7 +5146,7 @@ async function main() {
     for (const r of rows) { const why = eventExtraSkip(r); if (why) { r.skip = true; r.small_hot = false; r.purpose_add = false; r.why = [...(r.why || []), why] } }
     for (const r of rows) if (!r.skip) Object.assign(r, eventGrade(r))
     // 12/9 本人の希望：決算が良い日の増配（試し）には特別な印「★決算増配」を付ける（見出しの頭と grade_how の頭に出る）
-    for (const r of rows) if (r.kday_trial && !r.skip) { r.badge = '★決算増配'; r.grade_how = `${r.badge}｜${r.kessan_need_look ? '短信を読めず：中身を見てから。' : ''}${r.grade_how}（上限は終値×1.10、金額はいつもの半分）｜決算：${r.kessan_summary || '—'}` }
+    for (const r of rows) if (r.kday_trial && !r.skip) { r.badge = '★決算増配'; r.grade_how = `${r.badge}｜${r.kessan_need_look ? '短信を読めず：中身を見てから。' : ''}${r.grade_how}（上限は終値×1.10、金額はいつもの半分。寄りが終値×1.05 以上なら逆指値で残り半分＝満額。12/18〜 試し）｜決算：${r.kessan_summary || '—'}` }
     // 12/15 本人と決定（evDipFirst）：発表までの5日で −5% 以下の株を一番先に（10年の口座全体で前半・後半・直近とも良い 69.2／91.2／128.2 → 71.4／94.5／133.7%）
     for (const r of rows) if (!r.skip && isDipFirst(r)) r.why = [...(r.why || []), `発表までの5日で ${r.r5}%（下げていた株を先に買う。12/15〜）`]
     // 12/18 本人と決定（試し）：自社株買いの買い残の4週の増減（株探の銘柄ページ）。−10% 以下なら下げた株の次に先に買う
