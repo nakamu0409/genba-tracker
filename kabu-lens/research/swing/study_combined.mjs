@@ -218,6 +218,34 @@ try {
 } catch {
   BBD = {}
 }
+// bbDip（12/18 本人の問い・study_bb_dipswing.mjs）：小さい会社の大きい自社株買い（取得の割合2%以上・20日売買代金3億円未満）を発表した会社が、
+//   発表のあとの高値から bbDipX%（既定12）下げた最初の日（発表の2日後〜取得期間の中・最大 bbDipW 営業日、既定60）の次の寄りで、資産の bbDipPct%（既定10）を買い、bbDipDays 日（既定20）後の引けで売る。bbDipSL＝損切り%（0＝なし）
+const BBDIPM = new Map()
+const bbDipSig = (X, W) => {
+  const key = X + '|' + W
+  if (BBDIPM.has(key)) return BBDIPM.get(key)
+  const m = new Map()
+  for (const e of D.events) {
+    if (e.kind !== 'buyback') continue
+    const det = BBD[`${e.code}|${e.date}|${e.time}`]
+    const st = stocks[e.code]
+    if (!st || (det?.pct ?? 0) < 2 || !(st.turn[e.i] < 3e8)) continue
+    const B = st.bars
+    const pdays = det?.days ? Math.round(det.days * 0.68) : 60
+    const end = Math.min(e.i + Math.min(W, pdays), B.length - 2)
+    let hi = B[e.i].c
+    for (let t = e.i + 1; t <= end; t++) {
+      if (B[t].h > hi) hi = B[t].h
+      if (t < e.i + 2 || B[t].c > hi * (1 - X / 100)) continue
+      const a = m.get(B[t].date) || []
+      a.push({ code: e.code, turn: st.turn[t] })
+      m.set(B[t].date, a)
+      break
+    }
+  }
+  BBDIPM.set(key, m)
+  return m
+}
 // 12/2：同じ日（前後1日）に株式の売出しを出した会社（irevents の題名）。noOffering で企業の行動から外す（本番の eventExtraSkip と同じ考え）
 const OFFER = (() => { const m = {}; for (const f of ['irevents.json', 'irevents_more.json', 'irevents2.json']) { try { const e = JSON.parse(readFileSync(new URL('../' + f, import.meta.url), 'utf-8')); for (const [c, rows] of Object.entries(e)) for (const r of rows || []) if (/売出し|売出に関する|株式売出|募集/.test(r.title || '') && !/(訂正|結果|中止|価格|条件決定|新株予約権|立会外分売)/.test(r.title)) (m[c] ||= []).push(r.date) } catch {} } return m })()
 const offeringNear = (c, d) => (OFFER[c] || []).some(x => Math.abs(new Date(x) - new Date(d)) <= 864e5)
@@ -598,6 +626,14 @@ function run(P) {
         if (n >= (P.dipMax ?? 2) || held.has(c.code)) continue
         if (P.dipOpenMax && pos.filter(p => p.track === 'dip').length >= P.dipOpenMax) break
         if (fixed('dip', c.code, P.dipPct ?? 10, P.dipDays ?? 5, P.dipSL ?? 20)) n++
+      }
+    }
+    if (P.bbDip) {
+      let n = 0
+      for (const c of (bbDipSig(P.bbDipX ?? 12, P.bbDipW ?? 60).get(pd) || []).slice().sort((a, b) => b.turn - a.turn)) {
+        if (n >= (P.bbDipMax ?? 2) || held.has(c.code)) continue
+        if (P.bbDipOpenMax && pos.filter(p => p.track === 'bbdip').length >= P.bbDipOpenMax) break
+        if (fixed('bbdip', c.code, P.bbDipPct ?? 10, P.bbDipDays ?? 20, P.bbDipSL ?? 0)) n++
       }
     }
     // 4. つられ下げ（今日の寄り）
