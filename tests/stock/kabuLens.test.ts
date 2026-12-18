@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 // @ts-expect-error 型定義のない .mjs スクリプト
-import { parseMonthlyOrderPdf, eventGrade as eventGrade2, kdayContent, paperIndex, pickKdayEvents, kdayExpect, revupPct, isOfferingTitle, eventExtraSkip, parseRakutenIpo, buybackPurpose, goingConcernFromText, latestTanshinPdf, parseGoingConcern, isOrderTitle, parseOrderPdf, orderSizeNote, isMonthlyOrderTitle, parseBunbaiPage, expectCheck, orderPlan, isDipFirst, swingEntryVariants, eventExitVariants, liveStudyDay, mergeLiveStudy, below200, parseBuybackPdf, drawdownStop, nikkeiFutBrief, pickYutaiEnd, isPreHoliday, nextTradingDate, crashSignal, worldBrief, parseTanshin, cashNow, surgePullback, archiveMerge, lowExit, marksOutcomes, mergeMarks, nextDayOutcome, mergeNextDay, parseKabutanFinance, splitFiveMin, paperNew, paperStep, pickSwingToSell, keepEventRow, paperSummary, paperInputOf, paperInputFromFive, paperReplay, isBuybackTitle, tickFloor, pickBuybacks, buybackScore, pickEvents, isDividendUpTitle, isSplitTitle, earningsMomentum, intradayWideDay, mergeIntradayWide, intradayReplay, intradayView, intradayContext, intradayOutcome, mergeIntradayStats, parseDilution, summarizeDilution, afternoonResult, returnCorrelation, candidateRow, signalsReport, consideredOutcome, mergeConsideredStats, summarizeConsideredStats, estimateNextEarnings, parseIrbankHistory, parseMatsuiRanking, parseTdnetList, tagTdnet, kessanOutcome, mergeKessanStats, summarizeKessanStats, classifyKessan, parseKabutanKessanList, businessDaysBetween, parseKabutanEarningsDate, preTradeCheck, analyze, atr, backtest, chaseFeatures, chaseRisk, dipRisk, mergeMoverStats, parseKabutanNews, summarizeMoverStats, ema, evaluateSignal, isTseCode, parseKabutanMovers, parseKabutanRanking, parseKabutanStock, parseYahoo, parseYahooNow, percentRank, rma, rsi, sma, summarize } from '../../.claude/scripts/kabu-lens.mjs'
+import { parseMonthlyOrderPdf, eventGrade as eventGrade2, kdayContent, paperIndex, pickKdayEvents, kdayExpect, revupPct, isOfferingTitle, eventExtraSkip, parseRakutenIpo, buybackPurpose, goingConcernFromText, latestTanshinPdf, parseGoingConcern, isOrderTitle, parseOrderPdf, orderSizeNote, isMonthlyOrderTitle, parseBunbaiPage, expectCheck, orderPlan, isDipFirst, isMarginFirst, parseKabutanMargin, swingEntryVariants, eventExitVariants, liveStudyDay, mergeLiveStudy, below200, parseBuybackPdf, drawdownStop, nikkeiFutBrief, pickYutaiEnd, isPreHoliday, nextTradingDate, crashSignal, worldBrief, parseTanshin, cashNow, surgePullback, archiveMerge, lowExit, marksOutcomes, mergeMarks, nextDayOutcome, mergeNextDay, parseKabutanFinance, splitFiveMin, paperNew, paperStep, pickSwingToSell, keepEventRow, paperSummary, paperInputOf, paperInputFromFive, paperReplay, isBuybackTitle, tickFloor, pickBuybacks, buybackScore, pickEvents, isDividendUpTitle, isSplitTitle, earningsMomentum, intradayWideDay, mergeIntradayWide, intradayReplay, intradayView, intradayContext, intradayOutcome, mergeIntradayStats, parseDilution, summarizeDilution, afternoonResult, returnCorrelation, candidateRow, signalsReport, consideredOutcome, mergeConsideredStats, summarizeConsideredStats, estimateNextEarnings, parseIrbankHistory, parseMatsuiRanking, parseTdnetList, tagTdnet, kessanOutcome, mergeKessanStats, summarizeKessanStats, classifyKessan, parseKabutanKessanList, businessDaysBetween, parseKabutanEarningsDate, preTradeCheck, analyze, atr, backtest, chaseFeatures, chaseRisk, dipRisk, mergeMoverStats, parseKabutanNews, summarizeMoverStats, ema, evaluateSignal, isTseCode, parseKabutanMovers, parseKabutanRanking, parseKabutanStock, parseYahoo, parseYahooNow, percentRank, rma, rsi, sma, summarize } from '../../.claude/scripts/kabu-lens.mjs'
 
 type Bar = { date: string, o: number, h: number, l: number, c: number, v: number }
 
@@ -1577,6 +1577,35 @@ describe('isDipFirst（12/15）', () => {
     expect(isDipFirst({ r5: -4.9 })).toBe(0)
     expect(isDipFirst({ r5: null })).toBe(0)
     expect(isDipFirst({})).toBe(0)
+  })
+})
+
+describe('isMarginFirst・parseKabutanMargin（12/18 試し）', () => {
+  it('自社株買いで買い残が4週で −10% 以下だけ 1', () => {
+    expect(isMarginFirst({ kind: 'buyback', buy_chg4: -10 })).toBe(1)
+    expect(isMarginFirst({ kind: 'buyback', buy_chg4: -9.9 })).toBe(0)
+    expect(isMarginFirst({ kind: 'divup', buy_chg4: -50 })).toBe(0)
+    expect(isMarginFirst({ kind: 'buyback', buy_chg4: null })).toBe(0)
+  })
+  it('株探の信用取引の表を読み、いちばん新しい週と4週前を比べる', () => {
+    const html = '<th>信用取引 (単位:千株)</th><tr><td>日付</td><td>売り残</td><td>買い残</td><td>倍率</td></tr><tr><td>12/11</td><td>4.1</td><td>197.6</td><td>48.20</td></tr><tr><td>12/04</td><td>4.9</td><td>225.6</td><td>46.04</td></tr><tr><td>11/27</td><td>5.3</td><td>231.1</td><td>43.60</td></tr><tr><td>11/20</td><td>2.6</td><td>232.0</td><td>89.23</td></tr><tr><td>11/13</td><td>5.4</td><td>161.1</td><td>29.83</td></tr> 情報提供 05/09 2026.03 1,429 151'
+    const m = parseKabutanMargin(html)
+    expect(m.weeks.length).toBe(5)
+    expect(m.weeks[0]).toEqual({ date: '12/11', sell: 4.1, buy: 197.6, ratio: 48.2 })
+    expect(m.buy_chg4).toBe(22.7)
+    expect(parseKabutanMargin('なし').buy_chg4).toBe(null)
+  })
+  it('注文票：下げた株が先、その次に買い残が減った自社株買い', () => {
+    const cn = { cash: 400000, risk_one: 3000, pos_cap: 200000, risk_room: 6000, positions_risk: [] }
+    const ev = [
+      { code: '1001', name: 'P', kind: 'buyback', limit: 1000, close: 1000, turnover_avg: 1e9, buy_chg4: 5 },
+      { code: '1002', name: 'Q', kind: 'buyback', limit: 1000, close: 1000, turnover_avg: 1e9, buy_chg4: -20 },
+      { code: '1003', name: 'R', kind: 'divup', limit: 1000, close: 1000, turnover_avg: 1e9, r5: -6 }
+    ]
+    const p = orderPlan({ cash: cn, settings: { dayTradeMax: 5 }, events: ev, today: '2026-12-18' })
+    expect(p.events.map(o => o.code)).toEqual(['1003', '1002'])
+    const p2 = orderPlan({ cash: cn, settings: { dayTradeMax: 5, evMarginFirst: false }, events: ev, today: '2026-12-18' })
+    expect(p2.events.map(o => o.code)).toEqual(['1003', '1001'])
   })
 })
 

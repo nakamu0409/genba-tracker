@@ -3484,6 +3484,27 @@ export function expectCheck(nextday, cands) {
 /** 12/15 本人と決定（evDipFirst）：発表までの5日で −5% 以下だった企業の行動は先に買う */
 export const isDipFirst = r => ok(r?.r5) && r.r5 <= -5 ? 1 : 0
 
+/** 12/18 本人と決定（試し・evMarginFirst）：買い残が4週で −10% 以下に減っている自社株買いは、下げた株の次に先に買う
+ *  （study_ev_margin：後半 +0.83／直近 +1.70%・勝ち65%。口座全体 後半 94.7→100.3・直近 160.5→173.8%。前半は信用残が無く確かめられない） */
+export const isMarginFirst = r => r?.kind === 'buyback' && ok(r?.buy_chg4) && r.buy_chg4 <= -10 ? 1 : 0
+
+/** 株探の個別銘柄ページの「信用取引（単位:千株）日付 売り残 買い残 倍率」の表（新しい順・ふつう5週）を読む。
+ *  返り値 { weeks: [{date:'MM/DD', sell, buy, ratio}], buy_chg4（いちばん新しい週の買い残の、4週前からの増減%。足りなければ null） } */
+export function parseKabutanMargin(html) {
+  const t = String(html || '').replace(/<[^>]+>/g, ' ').replace(/&nbsp;/g, ' ').replace(/\s+/g, ' ')
+  const i = t.indexOf('信用取引 (単位:千株)')
+  const weeks = []
+  if (i >= 0) {
+    let seg = t.slice(i, i + 400)
+    const j = seg.indexOf('情報提供'); if (j > 0) seg = seg.slice(0, j)
+    const re = /(\d{2}\/\d{2}) ([\d,.]+) ([\d,.]+) ([\d,.]+|－|-)/g
+    let m
+    while ((m = re.exec(seg)) && weeks.length < 5) weeks.push({ date: m[1], sell: Number(m[2].replace(/,/g, '')), buy: Number(m[3].replace(/,/g, '')), ratio: /\d/.test(m[4]) ? Number(m[4].replace(/,/g, '')) : null })
+  }
+  const buy_chg4 = weeks.length >= 5 && weeks[4].buy > 0 ? round((weeks[0].buy / weeks[4].buy - 1) * 100, 1) : null
+  return { weeks, buy_chg4 }
+}
+
 export function orderPlan({ cash: cn, settings = {}, trades = [], events = [], scan = null, earnings = {}, today, bunbai = null }) {
   const stale = []
   const maxBuys = ok(settings.dayTradeMax) ? settings.dayTradeMax : 5
@@ -3508,8 +3529,8 @@ export function orderPlan({ cash: cn, settings = {}, trades = [], events = [], s
   // 企業の行動（3a）
   // 11/30 本人と試す（12/15 に見直す）：小さめの会社の大きい自社株買いは、寄指の上限を settings.bbLimitHot（例 1.08）倍に（10年の口座全体で3つの期間とも良い。偶然でも出る範囲）
   const hotL = Number(settings.bbLimitHot) || 0
-  // 12/15 本人と決定（evDipFirst）：発表までの5日で −5% 以下の株を先に（ほかの順はそのまま＝安定ソート）
-  const evRows = [...(events || [])].sort((a, b) => isDipFirst(b) - isDipFirst(a)).filter(r => !r.skip && !held.has(String(r.code)) && !/訂正/.test(r.title || '')).map(r => hotL && r.kind === 'buyback' && r.small_hot && ok(r.close) ? { ...r, limit: tickFloor(r.close * hotL), limit_note: `小さめの会社の大きい自社株買いは終値×${hotL}（12/15 まで試し）` } : r)
+  // 12/15 本人と決定（evDipFirst）：発表までの5日で −5% 以下の株を先に（ほかの順はそのまま＝安定ソート）。12/18〜 試し：その次に買い残が4週で −10% 以下の自社株買い（settings.evMarginFirst が false なら止める）
+  const evRows = [...(events || [])].sort((a, b) => (isDipFirst(b) - isDipFirst(a)) || (settings.evMarginFirst === false ? 0 : isMarginFirst(b) - isMarginFirst(a))).filter(r => !r.skip && !held.has(String(r.code)) && !/訂正/.test(r.title || '')).map(r => hotL && r.kind === 'buyback' && r.small_hot && ok(r.close) ? { ...r, limit: tickFloor(r.close * hotL), limit_note: `小さめの会社の大きい自社株買いは終値×${hotL}（12/15 まで試し）` } : r)
   for (const r of evRows) if (r.close_date && r.close_date !== today) stale.push(`企業の行動 ${r.name}（${r.code}）の終値が ${r.close_date} の分（今日の分でない）。寄指の値段は今日の終値で出し直す（自社株買い×1.03、ほかは×1.02）`)
   const evCap = r => Math.min(posCap, ok(r.turnover_avg) ? r.turnover_avg * 0.015 : posCap)
   // 自社株買いの現金が足りなければ、含み益の小さいスイングを今夜のPTSで売る（3a'）
@@ -5111,7 +5132,13 @@ async function main() {
     for (const r of rows) if (r.kday_trial && !r.skip) { r.badge = '★決算増配'; r.grade_how = `${r.badge}｜${r.kessan_need_look ? '短信を読めず：中身を見てから。' : ''}${r.grade_how}（上限は終値×1.10、金額はいつもの半分）｜決算：${r.kessan_summary || '—'}` }
     // 12/15 本人と決定（evDipFirst）：発表までの5日で −5% 以下の株を一番先に（10年の口座全体で前半・後半・直近とも良い 69.2／91.2／128.2 → 71.4／94.5／133.7%）
     for (const r of rows) if (!r.skip && isDipFirst(r)) r.why = [...(r.why || []), `発表までの5日で ${r.r5}%（下げていた株を先に買う。12/15〜）`]
-    rows.sort((a, b) => (a.skip - b.skip) || (isDipFirst(b) - isDipFirst(a)) || (!!a.kday_trial - !!b.kday_trial) || (!!b.small_hot - !!a.small_hot) || (b.skip ? -1 : b.expect_pct) - (a.skip ? -1 : a.expect_pct))
+    // 12/18 本人と決定（試し）：自社株買いの買い残の4週の増減（株探の銘柄ページ）。−10% 以下なら下げた株の次に先に買う
+    for (const r of rows) {
+      if (r.skip || r.kind !== 'buyback') continue
+      try { const mg = parseKabutanMargin(await fetchText(`https://kabutan.jp/stock/?code=${encodeURIComponent(r.code)}`)); r.buy_chg4 = mg.buy_chg4; r.margin_weeks = mg.weeks } catch { r.buy_chg4 = null }
+      if (isMarginFirst(r)) r.why = [...(r.why || []), `信用の買い残が4週で ${r.buy_chg4}%（減っている自社株買いを先に買う。12/18〜 試し）`]
+    }
+    rows.sort((a, b) => (a.skip - b.skip) || (isDipFirst(b) - isDipFirst(a)) || (isMarginFirst(b) - isMarginFirst(a)) || (!!a.kday_trial - !!b.kday_trial) || (!!b.small_hot - !!a.small_hot) || (b.skip ? -1 : b.expect_pct) - (a.skip ? -1 : a.expect_pct))
     console.log(JSON.stringify({ date: td.date, total_disclosures: td.total, error: td.error || null, rule: '翌営業日に寄指（limit 以下なら寄りで買う。limit は自社株買い＝終値×1.04（11/27〜。小さめの会社の大きい自社株買い＝small_hot は×1.08）、増配・株式分割・受注＝終値×1.02）。order＝受注（11/25〜。同じ日の引成。いつもの銘柄だけ）。kind: buyback＝自社株買い（同じ日の引成で売る。良い条件＋取得の割合2%以上で2つ以上だけ買い、ほかは skip）、divup＝増配（同じ日の引成）、split＝株式分割（5営業日後の引成）、yutai_end＝株主優待の廃止（記録だけ。skip。11/21〜）。決算と同じ日の発表・立会外の取得は除く。expect_pct＝10年の検証での1回の平均（全体比の%）。small_hot（取得の割合2%以上・20日平均の売買代金3億円未満の自社株買い）を一番上に、あとは expect_pct の大きい順', rows }, null, 2))
     return
   }
