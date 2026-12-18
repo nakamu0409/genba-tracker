@@ -29,3 +29,14 @@ console.log('■ 寄りの高さ'); for (const [n, lo, hi] of [['0%以下', -99,
 console.log('■ 売買代金'); for (const [n, lo, hi] of [['1億未満', 0, 1e8], ['1〜3億', 1e8, 3e8], ['3〜10億（ノリタケ）', 3e8, 1e9], ['10億以上', 1e9, 1e99]]) show(n, A.filter(r => r.turn >= lo && r.turn < hi))
 console.log('■ 相場の寄り（1306 の前日終値→寄り）'); for (const [n, lo, hi] of [['−1%以下', -99, -1], ['−1〜+1%', -1, 1], ['+1%以上（12/18 は大きく窓を開けた日）', 1, 99]]) show(n, A.filter(r => r.mgap > lo && r.mgap <= hi))
 console.log('■ 組み合わせ：寄り +3%以上 かつ 売買代金3億以上'); show('当てはまる', A.filter(r => r.gap > 3 && r.turn >= 3e8)); show('寄り+3%以上で3億未満', A.filter(r => r.gap > 3 && r.turn < 3e8))
+// 12/18 本人の問い2（PTS で買えた日は、寄りで売ったほうがよい日もある？）：寄指の上限に関係なく、寄りの高さごとの 寄り→引け（そのままの% と 1306比%）。
+// PTS で先に買っていれば、寄りで売る＝寄りの値段で決まる／引けで売る＝寄り→引けの分が足される。寄り→引けがマイナスの組は寄りで売るほうが良い
+{
+  const R = rows
+  console.log('\n■■ 良い条件2つ以上の自社株買い：寄りの高さごとの 寄り→引け（そのまま% 前半／後半／直近（件数）・1306比 全期間・下がった割合）')
+  for (const [n, lo, hi] of [['0〜2%', 0, 2], ['2〜4%', 2, 4], ['4〜6%', 4, 6], ['6〜10%', 6, 10], ['10%以上', 10, 999]]) {
+    const a = R.filter(r => r.gap > lo && r.gap <= hi)
+    const g = [0, 1, 2].map(p => a.filter(r => per(r.date) === p).map(r => r.abs))
+    console.log(`  寄り ${n}: ${g.map(x => `${av(x)}（${x.length}）`).join('／')}・1306比 ${av(a.map(r => r.r))}・下がった ${Math.round(a.filter(r => r.abs < 0).length / (a.length || 1) * 100)}%`)
+  }
+}
