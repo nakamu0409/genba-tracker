@@ -25,6 +25,7 @@
 //   node .claude/scripts/kabu-lens.mjs --kessan-result <記録.json> [--stats <累計.json>]  # 上方修正の記録の、その後（1・5・20日）
 //   node .claude/scripts/kabu-lens.mjs --check 7203 3100 --state state.json  # 買う前チェック（株数・損切り・止める理由）
 //   node .claude/scripts/kabu-lens.mjs --intraday 7203 6758:452     # 場中の判定（5分足・VWAP・支えと壁・合図。約15〜20分遅れ。「:値段」で今の値段をつなぐ）
+//   node .claude/scripts/kabu-lens.mjs --kessan-cal [YYYYMMDD]  # 次の営業日（または指定の日）の決算発表の予定と、進捗・前の四半期の目安（参考）。前の日の夜にまとめる
 //   node .claude/scripts/kabu-lens.mjs --scan-now universe-wide.json  # 今、場中の買い場・目印が出ている銘柄を全銘柄から探す（約1分）
 //   node .claude/scripts/kabu-lens.mjs --mite 7203[:今の値段] --state st.json --stats-dir dir  # デイトレ・スイング・少し長期の判定と成績・買う前チェックをまとめて
 //   node .claude/scripts/kabu-lens.mjs --intraday-replay 7203 2026-11-18  # ある日の場中の判定を30分ごとに再現
@@ -1223,6 +1224,138 @@ export async function fetchKessan(date, { maxPages = 100 } = {}) {
   out.count = out.rows.length
   out.by_kind = out.rows.reduce((a, x) => ({ ...a, [x.kind]: (a[x.kind] || 0) + 1 }), {})
   return out
+}
+
+// ─── 決算発表の予定（前の日の夜にまとめる。12/18 本人の希望） ─────────────
+
+/** IR BANK の「決算発表スケジュール」（irbank.net/market/kessan?y=YYYY-MM-DD）から、その日の予定を読む */
+export function parseIrbankKessanCal(html) {
+  const t = String(html)
+  const date = t.match(/(\d{4})年(\d{1,2})月(\d{1,2})日発表予定/)
+  const body = t.match(/発表予定<\/h2>[\s\S]*?<tbody>([\s\S]*?)<\/tbody>/)?.[1] || ''
+  const rows = []
+  for (const tr of body.split(/<tr[^>]*>/).slice(1)) {
+    const code = tr.match(/href="\/([0-9A-Z]{4})"/)?.[1]
+    if (!code) continue
+    const tds = [...tr.matchAll(/<td[^>]*>([\s\S]*?)<\/td>/g)].map(m => m[1])
+    const timeCell = tds[3] || ''
+    const time = strip(timeCell.replace(/<span[\s\S]*$/, '')) || null
+    const alt = strip(timeCell.match(/<span[^>]*>([\s\S]*?)<\/span>/)?.[1]).replace(/[（）()]/g, '') || null
+    const name = strip(tds[1])
+    rows.push({
+      code,
+      name,
+      type: strip(tds[2]) || null,
+      time,
+      time_alt: alt,
+      cap_oku: num(strip(tds[4]).replace(/億/, '')),
+      per: num(strip(tds[5])),
+      reit: /投資法人|インフラファンド/.test(name)
+    })
+  }
+  return { date: date ? `${date[1]}-${date[2].padStart(2, '0')}-${date[3].padStart(2, '0')}` : null, rows }
+}
+
+/** 株探の決算ページ（kabutan.jp/stock/finance?code=…）から、累計決算（対通期進捗率つき）と3か月決算を読む */
+export function parseKabutanCumQ(html) {
+  const t = String(html)
+  const table = key => {
+    const i = t.indexOf(key)
+    if (i < 0) return []
+    const body = t.slice(i).match(/<tbody>([\s\S]*?)<\/tbody>/)?.[1] || ''
+    return body.split(/<tr[^>]*>/).slice(1).map(tr => {
+      const period = strip(tr.match(/<th[^>]*>([\s\S]*?)<\/th>/)?.[1]).replace(/\s+/g, '')
+      const tds = [...tr.matchAll(/<td[^>]*>([\s\S]*?)<\/td>/g)].map(m => strip(m[1]))
+      return { period, tds }
+    }).filter(r => /^\d{2}\.\d{2}-\d{2}$/.test(r.period) && r.tds.length >= 7)
+  }
+  const cum = table('累計決算【実績】').map(r => ({ period: r.period, sales: num(r.tds[0]), op: num(r.tds[1]), progress: num(r.tds[5]), date: r.tds[6] || null }))
+  const q = table('3ヵ月決算【実績】').map(r => ({ period: r.period, sales: num(r.tds[0]), op: num(r.tds[1]), date: (r.tds[6] || '').slice(0, 8) || null }))
+  return { cum, q }
+}
+
+/** 決算の前に見る目安（検証していない。参考） */
+export function kessanPreview(fin) {
+  const out = {}
+  const cum = fin?.cum || []
+  if (cum.length) {
+    const now = cum[cum.length - 1]
+    const past = cum.slice(0, -1).map(x => x.progress).filter(x => x !== null)
+    out.progress_period = now.period
+    out.progress_now = now.progress
+    out.progress_past_avg = past.length ? round(past.reduce((a, b) => a + b, 0) / past.length) : null
+    if (now.progress !== null && out.progress_past_avg !== null) out.progress_diff = round(now.progress - out.progress_past_avg)
+  }
+  const q = fin?.q || []
+  if (q.length >= 5) {
+    const a = q[q.length - 1]
+    const b = q[q.length - 5]
+    out.last_q = a.period
+    if (a.sales && b.sales) out.last_q_sales_yoy = round((a.sales / b.sales - 1) * 100)
+    if (a.op !== null && b.op !== null) out.last_q_op_yoy = b.op > 0 ? round((a.op / b.op - 1) * 100) : null
+    out.last_q_op = a.op
+    out.last_q_op_prev = b.op
+  }
+  const marks = []
+  if (out.progress_diff >= 10) marks.push(`進捗が例年より高い（${out.progress_now}%・例年${out.progress_past_avg}%）`)
+  else if (out.progress_diff <= -10) marks.push(`進捗が例年より低い（${out.progress_now}%・例年${out.progress_past_avg}%）`)
+  if (out.last_q_op_yoy >= 30) marks.push(`前の四半期の営業益が前年比+${out.last_q_op_yoy}%`)
+  else if (out.last_q_op_prev <= 0 && out.last_q_op > 0) marks.push('前の四半期の営業益が黒字に転換')
+  else if (out.last_q_op_prev > 0 && out.last_q_op <= 0) marks.push('前の四半期の営業益が赤字に転落')
+  else if (out.last_q_op_yoy !== undefined && out.last_q_op_yoy !== null && out.last_q_op_yoy <= -30) marks.push(`前の四半期の営業益が前年比${out.last_q_op_yoy}%`)
+  out.marks = marks
+  out.lean = out.progress_diff >= 10 || out.last_q_op_yoy >= 30 ? 'up' : out.progress_diff <= -10 || out.last_q_op_yoy <= -30 ? 'down' : 'flat'
+  return out
+}
+
+// 2年の検証（study_kessan_pts）から作った「PTS で買ってよい上限」（12/18〜 試し）
+export const KESSAN_PTS_TABLE = [
+  { cat: '上方修正 100%以上', max_pct: 4, sell: '翌朝の寄り' },
+  { cat: '上方修正 30〜100%', max_pct: 3, sell: '翌朝の寄り' },
+  { cat: '最高益＋上方修正 10%以上', max_pct: 2, sell: '翌朝の寄り' },
+  { cat: '上方修正 10〜30%', max_pct: 2, sell: '翌日の引け' },
+  { cat: '上方修正 0〜10%', max_pct: 1, sell: '翌日の引け' },
+  { cat: '★決算増配（良い決算）', max_pct: 0, sell: '翌日の引け' },
+  { cat: '修正なしの良い決算', max_pct: null, sell: '買わない' }
+]
+
+/** ある日（YYYYMMDD）の決算発表の予定と、決算の前の目安をまとめる */
+export async function fetchKessanCal(date, { max = 60 } = {}) {
+  const ymd = date
+  const iso = `${ymd.slice(0, 4)}-${ymd.slice(4, 6)}-${ymd.slice(6, 8)}`
+  const cal = parseIrbankKessanCal(await fetchText(`https://irbank.net/market/kessan?y=${iso}`))
+  if (cal.date && cal.date !== iso) return { date: iso, source: 'IR BANK 決算発表スケジュール', rows: [], note: `IR BANK の表示が ${cal.date} だった（${iso} の予定は無い）` }
+  const rows = []
+  for (const r of cal.rows.filter(x => !x.reit).slice(0, max)) {
+    const row = { ...r }
+    try {
+      const s = parseKabutanStock(await fetchText(`https://kabutan.jp/stock/?code=${r.code}`))
+      row.price = s.price
+      row.price_time = s.price_time
+      if (s.price) row.lot_yen = s.price * 100
+    } catch (e) {
+      row.price_error = e.message
+    }
+    await sleep(250)
+    try {
+      Object.assign(row, kessanPreview(parseKabutanCumQ(await fetchText(`https://kabutan.jp/stock/finance?code=${r.code}`))))
+    } catch (e) {
+      row.finance_error = e.message
+    }
+    await sleep(250)
+    rows.push(row)
+  }
+  const order = { up: 0, flat: 1, down: 2 }
+  rows.sort((a, b) => (order[a.lean] ?? 1) - (order[b.lean] ?? 1) || (a.time || '99').localeCompare(b.time || '99'))
+  return {
+    date: iso,
+    source: 'IR BANK 決算発表スケジュール・株探の決算ページ',
+    count: cal.rows.length,
+    reits: cal.rows.filter(x => x.reit).length,
+    rows,
+    pts_table: KESSAN_PTS_TABLE,
+    note: '進捗・前の四半期の目安は検証していない（参考）。発表を見て、修正の大きさで PTS の上限を決める'
+  }
 }
 
 /**
@@ -4935,6 +5068,14 @@ async function main() {
       }
     }
     console.log(JSON.stringify(await kessanResult(JSON.parse(readFileSync(file, 'utf-8')), prev), null, 2))
+    return
+  }
+  if (args.includes('--kessan-cal')) {
+    // 決算発表の予定（前の日の夜にまとめる）。日付を省くと次の営業日
+    const d = args[args.indexOf('--kessan-cal') + 1]
+    let ymd = /^\d{8}$/.test(d || '') ? d : null
+    if (!ymd) ymd = nextTradingDate(new Date(Date.now() + 9 * 3600e3).toISOString().slice(0, 10)).replace(/-/g, '')
+    console.log(JSON.stringify(await fetchKessanCal(ymd), null, 2))
     return
   }
   if (args.includes('--kessan-react')) {

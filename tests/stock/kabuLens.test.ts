@@ -1991,3 +1991,29 @@ describe('earnMark（12/10 決算が近いスイングの印）', async () => {
   it('2〜3・11〜20営業日はふつうの印、見込みも書く', () => { expect(earnMark(15, '2027-01-05', true)).toBe('決算が近い（01/05決算（見込み）・あと15営業日）'); expect(earnMark(2, '2026-12-14', false)).toMatch(/^決算が近い/) })
   it('遠い・分からない・明日は印なし', () => { expect(earnMark(25, '2027-01-20', false)).toBeNull(); expect(earnMark(null, null)).toBeNull(); expect(earnMark(1, '2026-12-11', false)).toBeNull() })
 })
+
+describe('決算発表の予定（--kessan-cal）', () => {
+  it('IR BANK の予定表を読む（REIT は印を付ける）', async () => {
+    const { parseIrbankKessanCal } = await import('../../.claude/scripts/kabu-lens.mjs')
+    const html = '<h2>2026年12月18日発表予定</h2><div><table><thead><tr><th>No.</th></tr></thead><tbody>'
+      + '<tr class="obb"><td class="lf"><a href="/2315">2315</a></td><td>CAICA DIGITAL</td><td class="rt">本決算</td><td class="lf">15:00<br><span class="co_sm">（15:30,17:30）</span></td><td class="rt">86億</td><td></td><td></td><td></td></tr>'
+      + '<tr class="odd"><td><a href="/3476">3476</a></td><td>投資法人みらい</td><td>-</td><td></td><td>652億</td><td>23</td><td></td><td>1.47</td></tr>'
+      + '</tbody></table></div>'
+    const r = parseIrbankKessanCal(html)
+    expect(r.date).toBe('2026-12-18')
+    expect(r.rows[0]).toMatchObject({ code: '2315', name: 'CAICA DIGITAL', type: '本決算', time: '15:00', time_alt: '15:30,17:30', cap_oku: 86, reit: false })
+    expect(r.rows[1].reit).toBe(true)
+  })
+  it('進捗が例年より高いと up、前の四半期が大きく減益だと down', async () => {
+    const { kessanPreview } = await import('../../.claude/scripts/kabu-lens.mjs')
+    const q = (op: number) => ({ period: '25.03-05', sales: 100, op, date: null })
+    const up = kessanPreview({ cum: [{ period: '24.06-11', progress: 40 }, { period: '25.06-11', progress: 44 }, { period: '26.06-11', progress: 60 }], q: [q(10), q(10), q(10), q(10), q(10)] })
+    expect(up.progress_past_avg).toBe(42)
+    expect(up.lean).toBe('up')
+    const down = kessanPreview({ cum: [], q: [q(10), q(10), q(10), q(10), q(5)] })
+    expect(down.last_q_op_yoy).toBe(-50)
+    expect(down.lean).toBe('down')
+    const red = kessanPreview({ cum: [], q: [q(42), q(1), q(1), q(1), q(-3)] })
+    expect(red.marks).toContain('前の四半期の営業益が赤字に転落')
+  })
+})
