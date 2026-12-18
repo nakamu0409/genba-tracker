@@ -1,0 +1,52 @@
+// 12/18 本人の案（決算だけでも、夜の PTS で早めに取りに行く）：株探の決算の見出し（kessan.json・2年分）で、15:00以降の発表を中身ごとに分け、
+//   終値→翌日の引け（cc）・翌朝の窓（gap）・寄り→引け（oc）を 1306比% で数える。早い時間の PTS で終値+x% で買えれば、取れるのはほぼ cc − x。
+//   1年目（〜2025-11-13）で選び、2年目（2025-11-14〜）で確かめる。増配・自社株買いと同じ日は別に分ける。
+// 使い方: node --max-old-space-size=7000 kabu-lens/research/swing/study_kessan_pts.mjs
+import { readFileSync } from 'node:fs'
+import { loadAll } from './lib_signals.mjs'
+import { classifyKessan } from '../../../.claude/scripts/kabu-lens.mjs'
+const D = loadAll({ withSwing: false, withSmall: true, evMinTurn: 3e7 })
+const { stocks, bench } = D
+const bi = new Map(bench.map((b, i) => [b.date, i]))
+const K = JSON.parse(readFileSync(new URL('../kessan.json', import.meta.url), 'utf-8'))
+const per = d => (d < '2025-11-14' ? 0 : 1)
+const rows = []
+for (const [code, list] of Object.entries(K)) {
+  const st = stocks[code]; if (!st) continue
+  const by = new Map()
+  for (const x of list) { const [d, t] = x.t.split('T'); if (t < '15:00') continue; (by.get(d) || by.set(d, []).get(d)).push(x.title) }
+  for (const [d, titles] of by) {
+    const i = st.idx.get(d); if (i === undefined || i < 25) continue
+    const B = st.bars, x = B[i + 1]; if (!x) continue
+    const k0 = bi.get(d), k1 = bi.get(x.date); if (k0 === undefined || k1 === undefined) continue
+    const T = titles.join(' ')
+    const cls = titles.map(classifyKessan)
+    const up = Math.max(...cls.map(c => c.kind === 'REVISE_UP' ? (c.revise_pct ?? 0) : -1))
+    const kind = cls.some(c => c.kind === 'REVISE_UP') ? 'REVISE_UP' : cls.some(c => c.kind === 'REVISE_DOWN') ? 'REVISE_DOWN' : cls.some(c => c.kind === 'GOOD') ? 'GOOD' : cls.some(c => c.kind === 'BAD') ? 'BAD' : 'OTHER'
+    const m = T.match(/([\d.]+)(％|%)増益|([\d.]+)倍増益/), gr = m ? (m[3] ? (Number(m[3]) - 1) * 100 : Number(m[1])) : null
+    const mc = (bench[k1].c / bench[k0].c - 1) * 100, mo = (bench[k1].c / bench[k1].o - 1) * 100
+    rows.push({ date: x.date, kind, up, gr, rec: /最高益/.test(T), div: /増配/.test(T), turn: st.turn[i], cc: (x.c / B[i].c - 1) * 100 - mc, gap: (x.o / B[i].c - 1) * 100, oc: (x.c / x.o - 1) * 100 - mo, hi: (x.h / B[i].c - 1) * 100 })
+  }
+}
+const av = a => a.length ? (a.reduce((s, v) => s + v, 0) / a.length).toFixed(2) : '—'
+const md = a => a.length ? [...a].sort((p, q) => p - q)[a.length >> 1].toFixed(1) : '—'
+const show = (n, f) => { const a = rows.filter(f); const g = [0, 1].map(p => a.filter(r => per(r.date) === p)); console.log(`  ${n}: 件 ${g.map(x => x.length).join('／')}・終値→翌日引け ${g.map(x => av(x.map(r => r.cc))).join('／')}（真ん中 ${g.map(x => md(x.map(r => r.cc))).join('／')}・プラス ${g.map(x => Math.round(x.filter(r => r.cc > 0).length / (x.length || 1) * 100) + '%').join('／')}）・窓の真ん中 ${md(a.map(r => r.gap))}%・寄→引 ${g.map(x => av(x.map(r => r.oc))).join('／')}`) }
+console.log('15:00以降の決算・修正（1年目／2年目）。1306比%', rows.length)
+show('全部', () => true)
+console.log('■ 増配なし')
+const nd = r => !r.div
+show('上方修正 0〜10%', r => nd(r) && r.kind === 'REVISE_UP' && r.up < 10)
+show('上方修正 10〜30%', r => nd(r) && r.kind === 'REVISE_UP' && r.up >= 10 && r.up < 30)
+show('上方修正 30〜100%', r => nd(r) && r.kind === 'REVISE_UP' && r.up >= 30 && r.up < 100)
+show('上方修正 100%以上', r => nd(r) && r.kind === 'REVISE_UP' && r.up >= 100)
+show('良い（修正なし）・最高益', r => nd(r) && r.kind === 'GOOD' && r.rec)
+show('良い（修正なし）・増益 50%以上', r => nd(r) && r.kind === 'GOOD' && !r.rec && r.gr >= 50)
+show('良い（修正なし）・増益 50%未満', r => nd(r) && r.kind === 'GOOD' && !r.rec && (r.gr == null || r.gr < 50))
+show('悪い（減益・赤字）', r => nd(r) && r.kind === 'BAD')
+show('下方修正', r => nd(r) && r.kind === 'REVISE_DOWN')
+console.log('■ 増配つき')
+show('増配＋上方修正', r => r.div && r.kind === 'REVISE_UP')
+show('増配＋良い', r => r.div && r.kind === 'GOOD')
+console.log('■ 会社の大きさ（上方修正 10〜100%・増配なし）')
+for (const [n, lo, hi] of [['売買代金3億未満', 0, 3e8], ['3〜30億', 3e8, 3e9], ['30億以上', 3e9, 1e99]]) show(n, r => nd(r) && r.kind === 'REVISE_UP' && r.up >= 10 && r.up < 100 && r.turn >= lo && r.turn < hi)
+console.log('■ 最高益＋上方修正（増配なし）'); show('当てはまる', r => nd(r) && r.kind === 'REVISE_UP' && r.rec && r.up >= 10)
