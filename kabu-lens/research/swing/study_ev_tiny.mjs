@@ -40,3 +40,23 @@ for (const kind of ['buyback', 'divup', 'revup']) {
     console.log(`  ${bn}: ${g.map(a => `${av(a)}（${a.length}）`).join('／')}・絶対 ${av(ab)}・買えた ${n ? Math.round(f / n * 100) : 0}%`)
   }
 }
+// 12/18 本人の問い2（アステリア・オリバーが次の日も伸びた。小さい会社は次の日も伸びやすい？）：
+// 寄指で買えた回の「その日の引け → 次の日の引け」（1306比%）を売買代金で分ける（持ち越した場合に上乗せになる分）
+console.log('\n■■ 次の日（1日目の引け→2日目の引け、1306比%。前半／後半／直近（件数）・2日目に上がった割合）')
+const bands2 = [['3億以上', 3e8, 1e99], ['1億〜3億', 1e8, 3e8], ['5,000万〜1億', 5e7, 1e8], ['1,000万〜5,000万', 1e7, 5e7]]
+for (const kind of ['buyback', 'divup', 'revup']) {
+  console.log(`■ ${kind}`)
+  for (const [bn, lo, hi] of bands2) {
+    const g = [[], [], []]; let up = 0, n = 0
+    for (const e of ev) {
+      if (e.kind !== kind) continue
+      const st = stocks[e.code], t = st.turn[e.i]; if (!(t >= lo && t < hi)) continue
+      const x = st.bars[e.i + 1], y = st.bars[e.i + 2]; if (!x || !y || x.o > e.limit || x.h === x.l) continue
+      const k1 = bi.get(x.date), k2 = bi.get(y.date); if (k1 === undefined || k2 === undefined) continue
+      const r = (y.c / x.c - 1) * 100 - (bench[k2].c / bench[k1].c - 1) * 100
+      g[per(x.date)].push(r); n++; if (y.c > x.c) up++
+    }
+    const av = a => a.length ? (a.reduce((s, v) => s + v, 0) / a.length).toFixed(2) : '—'
+    console.log(`  ${bn}: ${g.map(a => `${av(a)}（${a.length}）`).join('／')}・上がった ${n ? Math.round(up / n * 100) : 0}%`)
+  }
+}
