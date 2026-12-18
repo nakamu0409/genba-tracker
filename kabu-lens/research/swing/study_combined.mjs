@@ -28,6 +28,20 @@ const marginAt = (code, date) => {
   while (lo <= hi) { const m = (lo + hi) >> 1; if (arr[m].k <= date) { ans = arr[m].r; lo = m + 1 } else hi = m - 1 }
   return ans
 }
+// buyChg（12/18）：その日に分かっている買い残の、4週前からの増減%（無ければ null）
+let BUYM = null
+const buyChg = (code, date) => {
+  if (!BUYM) {
+    BUYM = {}
+    const raw = JSON.parse(readFileSync(new URL('../supply_margin.json', import.meta.url), 'utf-8'))
+    const bd = bench.map(b => b.date)
+    const shift = (dt, n) => { const k = bd.findIndex(x => x >= dt); return k < 0 || k + n >= bd.length ? '9999' : bd[k + n] }
+    for (const [c, rows] of Object.entries(raw)) BUYM[c] = rows.map(([dt, , , buy]) => ({ k: shift(dt, 3), buy })).sort((a, b) => (a.k < b.k ? -1 : 1))
+  }
+  const a = BUYM[code]; if (!a) return null
+  let j = -1; for (let q = 0; q < a.length; q++) { if (a[q].k <= date) j = q; else break }
+  return j >= 4 && a[j - 4].buy > 0 ? (a[j].buy / a[j - 4].buy - 1) * 100 : null
+}
 // 機関の空売り残高（supply_short.json）：銘柄ごとに「その日に分かっている合計%」を引く。使う時だけ読む
 let SHORT = null
 const shortAt = (code, date) => {
@@ -475,7 +489,12 @@ function run(P) {
       // evDipFirst（12/14 study_ev_tweaks：発表までの5日で −5% 以下だった株は寄り→引け +0.70／+0.67／+0.53% と3つとも良い）：その株を先に（ほかの順はそのまま）
       // evSkipUp（同じ：前の5日で +10% 以上は −0.97／−0.87／+0.91%）：前の5日で evSkipUp% 以上上げていた株は買わない
       const r5 = e => { const B = stocks[e.code].bars; return e.i >= 5 ? (B[e.i].c / B[e.i - 5].c - 1) * 100 : 0 }
+      // evMarginFirst（12/18 本人と試す：study_ev_margin で買い残が4週で −10% 以下に減っている自社株買いは 後半 +0.83／直近 +1.70%・勝ち65%）：その自社株買いを先に。
+      //   'second'＝evDipFirst の次（下げた株が先のまま）／'top'＝一番先。信用残は 2021-03〜しか無いので前半はほぼ同じ
+      const mDown = e => e.kind === 'buyback' && (buyChg(e.code, e.date) ?? 0) <= (P.evMarginCut ?? -10)
+      if (P.evMarginFirst === 'second') evList.sort((a, b) => (mDown(a) ? 0 : 1) - (mDown(b) ? 0 : 1))
       if (P.evDipFirst) evList.sort((a, b) => (r5(a) <= -5 ? 0 : 1) - (r5(b) <= -5 ? 0 : 1))
+      if (P.evMarginFirst === 'top') evList.sort((a, b) => (mDown(a) ? 0 : 1) - (mDown(b) ? 0 : 1))
       for (const e of evList) {
         if (P.evSkipUp && r5(e) >= P.evSkipUp) continue
         if (buys >= P.dayMax || held.has(e.code)) continue
