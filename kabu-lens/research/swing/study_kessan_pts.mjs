@@ -17,7 +17,7 @@ for (const [code, list] of Object.entries(K)) {
   for (const x of list) { const [d, t] = x.t.split('T'); if (t < '15:00') continue; (by.get(d) || by.set(d, []).get(d)).push(x.title) }
   for (const [d, titles] of by) {
     const i = st.idx.get(d); if (i === undefined || i < 25) continue
-    const B = st.bars, x = B[i + 1]; if (!x) continue
+    const B = st.bars, x = B[i + 1]; if (!x || x.h === x.l) continue // 張り付いて買えない日は除く
     const k0 = bi.get(d), k1 = bi.get(x.date); if (k0 === undefined || k1 === undefined) continue
     const T = titles.join(' ')
     const cls = titles.map(classifyKessan)
@@ -25,7 +25,9 @@ for (const [code, list] of Object.entries(K)) {
     const kind = cls.some(c => c.kind === 'REVISE_UP') ? 'REVISE_UP' : cls.some(c => c.kind === 'REVISE_DOWN') ? 'REVISE_DOWN' : cls.some(c => c.kind === 'GOOD') ? 'GOOD' : cls.some(c => c.kind === 'BAD') ? 'BAD' : 'OTHER'
     const m = T.match(/([\d.]+)(％|%)増益|([\d.]+)倍増益/), gr = m ? (m[3] ? (Number(m[3]) - 1) * 100 : Number(m[1])) : null
     const mc = (bench[k1].c / bench[k0].c - 1) * 100, mo = (bench[k1].c / bench[k1].o - 1) * 100
-    rows.push({ date: x.date, kind, up, gr, rec: /最高益/.test(T), div: /増配/.test(T), turn: st.turn[i], cc: (x.c / B[i].c - 1) * 100 - mc, gap: (x.o / B[i].c - 1) * 100, oc: (x.c / x.o - 1) * 100 - mo, hi: (x.h / B[i].c - 1) * 100 })
+    const hold = {}
+    for (const N of [1, 2, 3, 5, 10]) { const y = B[i + N]; if (!y) continue; const k2 = bi.get(y.date); if (k2 === undefined) continue; hold[N] = (y.c / x.o - 1) * 100 - (bench[k2].c / bench[k1].o - 1) * 100 }
+    rows.push({ hold, date: x.date, kind, up, gr, rec: /最高益/.test(T), div: /増配/.test(T), turn: st.turn[i], cc: (x.c / B[i].c - 1) * 100 - mc, gap: (x.o / B[i].c - 1) * 100, oc: (x.c / x.o - 1) * 100 - mo, hi: (x.h / B[i].c - 1) * 100 })
   }
 }
 const av = a => a.length ? (a.reduce((s, v) => s + v, 0) / a.length).toFixed(2) : '—'
@@ -50,3 +52,11 @@ show('増配＋良い', r => r.div && r.kind === 'GOOD')
 console.log('■ 会社の大きさ（上方修正 10〜100%・増配なし）')
 for (const [n, lo, hi] of [['売買代金3億未満', 0, 3e8], ['3〜30億', 3e8, 3e9], ['30億以上', 3e9, 1e99]]) show(n, r => nd(r) && r.kind === 'REVISE_UP' && r.up >= 10 && r.up < 100 && r.turn >= lo && r.turn < hi)
 console.log('■ 最高益＋上方修正（増配なし）'); show('当てはまる', r => nd(r) && r.kind === 'REVISE_UP' && r.rec && r.up >= 10)
+
+// 12/18 本人「決算は始値でもいい」：始値で買って N 日後の引け（1306比%、1年目／2年目）を、窓の大きさごとに
+const showH = (n, f) => { const a = rows.filter(f); console.log(`  ${n}（${[0, 1].map(p => a.filter(r => per(r.date) === p).length).join('／')}）: ` + [1, 2, 3, 5, 10].map(N => `${N}日 ` + [0, 1].map(p => av(a.filter(r => per(r.date) === p && r.hold[N] != null).map(r => r.hold[N]))).join('／')).join('  ')) }
+for (const [nm, f] of [['上方修正 10〜100%（増配なし）', r => !r.div && r.kind === 'REVISE_UP' && r.up >= 10 && r.up < 100], ['上方修正 0〜10%（増配なし）', r => !r.div && r.kind === 'REVISE_UP' && r.up < 10], ['最高益・増益50%以上（修正なし・増配なし）', r => !r.div && r.kind === 'GOOD' && (r.rec || r.gr >= 50)]]) {
+  console.log(`\n■ ${nm}：始値で買う（窓ごと）`)
+  showH('全部', f)
+  for (const [n, lo, hi] of [['窓 0%以下', -99, 0], ['窓 0〜2%', 0, 2], ['窓 2〜5%', 2, 5], ['窓 5〜10%', 5, 10], ['窓 10%超', 10, 999]]) showH(n, r => f(r) && r.gap > lo && r.gap <= hi)
+}
