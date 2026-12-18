@@ -557,6 +557,8 @@ function run(P) {
         const lim = P.kdayLimit && e.kday && e.kind === 'divup' ? e.close * P.kdayLimit : lim1
         if (!x || x.b.h === x.b.l || (x.b.o > lim && !(P.evPts !== undefined && e.kind === 'buyback'))) continue
         if (P.evMinGap !== undefined && e.kind !== 'split' && x.b.o < e.close * (1 + P.evMinGap / 100)) continue
+        // kdayGapMin（12/18 study_kday_hold：決算と同じ日の増配は寄りが +5〜10% の回だけ3つの期間とも強い）：寄りが終値×(1+kdayGapMin%) 未満なら買わない
+        if (P.kdayGapMin !== undefined && e.kday && e.kind === 'divup' && x.b.o < e.close * (1 + P.kdayGapMin / 100)) continue
         // evPts（11/28）：自社株買いを発表の夜の PTS で買う（終値×(1+evPts%) で必ず買えたとみる。寄指の上限は見ない）。売りは翌日の引け
         const ptsBuy = P.evPts !== undefined && e.kind === 'buyback'
         const o = ptsBuy ? e.close * (1 + P.evPts / 100) * (1 + SL) : x.b.o
@@ -584,7 +586,7 @@ function run(P) {
         }
         // kdaySize・kdaySizeHigh（12/10 本人「1.10は怖い」）：決算と同じ日の増配の金額を何倍にするか（kdaySizeHigh は寄りが終値×1.02 を超えた回だけ）
         // kdaySizeFri（12/11 本人と出した案の③）：金曜に出た決算と同じ日の増配だけ金額をこの倍に（例 1＝いつもどおり）
-        const kdayMul = e.kday && e.kind === 'divup' ? (P.kdaySizeFri != null && new Date(e.date + 'T00:00:00Z').getUTCDay() === 5 ? P.kdaySizeFri : P.kdaySize ?? 1) * (P.kdaySizeHigh && o > e.close * 1.02 ? P.kdaySizeHigh : 1) : 1
+        const kdayMul = e.kday && e.kind === 'divup' ? (P.kdaySizeFri != null && new Date(e.date + 'T00:00:00Z').getUTCDay() === 5 ? P.kdaySizeFri : P.kdaySize ?? 1) * (P.kdaySizeHigh && o > e.close * (1 + (P.kdayHighAt ?? 2) / 100) ? P.kdaySizeHigh : 1) : 1
         const usMul = P.usDownMul && (e.kind === 'buyback' || e.kind === 'divup') && (ixPrev(d) ?? 0) <= (P.usDownCut ?? -2) ? P.usDownMul : 1
         const qty = Math.floor(Math.min(Math.min(P.evPosPct ? equityPrev * P.evPosPct / 100 : maxPos, cap) * usMul, cash) * (P.bbC === 'half' && isBbC(e) ? 0.5 : 1) * kdayMul / o / 100) * 100
         if (qty < 100) continue
@@ -592,9 +594,11 @@ function run(P) {
         held.add(e.code)
         cash -= qty * o
         // evHold（12/3 本人の問い：売ったあとも上がる）：evHoldKinds（既定 buyback）を evHold 日目の引けまで持つ（2＝翌日の引け）。evHoldGood なら良い条件2つ以上の自社株買いだけ
-        const holdIt = P.evHold > 1 && (P.evHoldKinds || ['buyback']).includes(e.kind) && (!P.evHoldGood || e.kind !== 'buyback' || bbScore(e) >= 2)
+        // kdayHold（12/18）：決算と同じ日の増配だけ kdayHold 日目の引けまで持つ（kdayHoldAt を指定すると、寄りが終値×(1+kdayHoldAt%) 以上の回だけ）
+        const kdayHoldIt = P.kdayHold > 1 && e.kday && e.kind === 'divup' && (P.kdayHoldAt === undefined || o >= e.close * (1 + P.kdayHoldAt / 100))
+        const holdIt = kdayHoldIt || (P.evHold > 1 && (P.evHoldKinds || ['buyback']).includes(e.kind) && (!P.evHoldGood || e.kind !== 'buyback' || bbScore(e) >= 2))
         if (e.kind !== 'split' && !holdIt) dayUse += qty * o
-        if (holdIt) pos.push({ track: e.kind, code: e.code, entryDate: d, entry: o, qty, stop: P.evStop ? o * (1 - P.evStop / 100) : 0, target: Infinity, maxDays: P.evHold, held: 0, last: o })
+        if (holdIt) pos.push({ track: e.kind, code: e.code, entryDate: d, entry: o, qty, stop: P.evStop ? o * (1 - P.evStop / 100) : 0, target: Infinity, maxDays: kdayHoldIt ? P.kdayHold : P.evHold, held: 0, last: o })
         else if (e.kind === 'split') pos.push({ track: 'split', code: e.code, entryDate: d, entry: o, qty, stop: o * 0.92, target: Infinity, maxDays: 5, held: 0, last: o })
         else if (P.evStop && x.b.l <= o * (1 - P.evStop / 100)) close({ track: e.kind, code: e.code, entry: o, qty }, o * (1 - P.evStop / 100) * (1 - SL), '損切り')
         // evPtsOpenSell（12/18 本人の問い：PTS で買えた日は寄りで売るほうが良い日もある？）：PTS で買った自社株買いは、寄りが終値×(1+evPtsOpenSell%) 以上ならその寄りで売る
