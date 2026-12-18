@@ -61,7 +61,7 @@ const byDate = arr => {
 }
 // SMALL=1：売買代金の小さい会社（3,000万〜1億円）の企業の行動も読む。使うかどうかは cfg.smallMin（この売買代金以上）・cfg.smallKinds（['divup'] など）
 if (process.env.SMALL) {
-  const D2 = loadAll({ withSwing: false, withSmall: true, evMinTurn: 3e7, withOrders: !!process.env.ORDERS })
+  const D2 = loadAll({ withSwing: false, withSmall: true, evMinTurn: Number(process.env.SMALL_FLOOR) || 3e7, withOrders: !!process.env.ORDERS }) // SMALL_FLOOR（12/18）：読む下限を変える
   for (const [c, st] of Object.entries(D2.stocks)) if (!stocks[c]) stocks[c] = st
   for (const e of D2.events) if (D2.stocks[e.code].turn[e.i] < 1e8) D.events.push({ ...e, small: true })
 }
