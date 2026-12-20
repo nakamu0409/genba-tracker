@@ -1976,6 +1976,16 @@ export function fetchTanshin(url) {
 // 世界の状況（前の夜の米国・半導体・VIX・ドル円・米金利）。10年の検証（research/swing/study_world.mjs）の結果を、朝の目安の言葉にする
 export const US_DOWN_CUT = -2
 export const US_DOWN_MUL = 1.5
+// 12/20 本人と決定（本番）：夜の時点で分かる SOX（半導体指数）の20日の騰落が −10% 以下なら、自社株買い・増配の株数を ×1.5（現金の範囲で）。NASDAQ の ×1.5 とは重ねがけ（両方で ×2.25）。
+//   10年の口座全体（今の本番＝NASDAQ 1.5倍入りに重ねて）：年率 75.9／94.7／158.3% → 78.1／97.7／159.7%・10年 62.7 → 64.9%・一番下げ −20.0 → −20.2%。年ごとは良い5・悪い3・同じ2。全期間を見てから作った案なので割り引いて見る。settings.soxEvMul が false なら使わない
+export const SOX_EV_CUT = -10
+export const SOX_EV_MUL = 1.5
+/** SOX の日足（[{date, c}] 古い順）から、最後の足の20日の騰落%を出す */
+export function sox20(bars) {
+  const s = (bars || []).filter(x => ok(x.c))
+  const i = s.length - 1
+  return i >= 20 ? { date: s[i].date, pct: round((s[i].c / s[i - 20].c - 1) * 100, 2) } : null
+}
 export const WORLD_SYMBOLS = { spx: '^GSPC', sox: '^SOX', vix: '^VIX', jpy: 'JPY=X', tnx: '^TNX', nkf: 'NIY=F', ndq: '^IXIC' }
 
 /** Yahoo の日足を取る（米国はニューヨークの日付、ドル円はロンドンの日付） */
@@ -3645,7 +3655,9 @@ export function parseKabutanMargin(html) {
   return { weeks, buy_chg4 }
 }
 
-export function orderPlan({ cash: cn, settings = {}, trades = [], events = [], scan = null, earnings = {}, today, bunbai = null }) {
+export function orderPlan({ cash: cn, settings = {}, trades = [], events = [], scan = null, earnings = {}, today, bunbai = null, sox = null }) {
+  const soxOn = settings.soxEvMul !== false && ok(sox?.pct) && sox.pct <= SOX_EV_CUT
+  const evMul = r => (soxOn && (r.kind === 'buyback' || r.kind === 'divup') ? SOX_EV_MUL : 1)
   const stale = []
   const maxBuys = ok(settings.dayTradeMax) ? settings.dayTradeMax : 5
   const lot = x => Math.floor(x / 100) * 100
@@ -3687,10 +3699,10 @@ export function orderPlan({ cash: cn, settings = {}, trades = [], events = [], s
     for (const r of evRows) {
       if (orders.length >= maxBuys) { dropped.push({ code: r.code, name: r.name, why: '1日の買いの回数の上限' }); continue }
       // size_mult：決算と同じ日の増配は金額をいつもの半分（12/10 本人と決定）
-      const qty = ok(r.limit) && r.limit > 0 ? lot(Math.min(evCap(r) * (Number(r.size_mult) || 1), cash) / r.limit) : 0
+      const qty = ok(r.limit) && r.limit > 0 ? lot(Math.min(evCap(r) * (Number(r.size_mult) || 1) * evMul(r), cash) / r.limit) : 0
       if (qty < 100) { dropped.push({ code: r.code, name: r.name, why: cash < r.limit * 100 ? '現金が足りず100株も買えない' : '100株では上限を超える' }); continue }
       cash -= r.limit * qty
-      const o = { code: r.code, name: r.name, kind: r.kind, qty, limit: r.limit, ...(r.limit_note ? { limit_note: r.limit_note } : {}), small_hot: !!r.small_hot, small_company: !!r.small_company, score: r.score ?? null, why: r.why || [], ...(r.grade ? { grade: r.grade, grade_how: r.grade_how, grade_marks: r.grade_marks || [], grade_worries: r.grade_worries || [] } : {}), ...(r.badge ? { badge: r.badge } : {}), ...(r.size_mult ? { size_mult: r.size_mult } : {}), cost: Math.round(r.limit * qty), ...(r.kind === 'order' ? { order_monthly: !!r.order_monthly, order_amount_oku: r.order_amount_oku ?? null, order_sales_pct: r.order_sales_pct ?? null } : {}) }
+      const o = { code: r.code, name: r.name, kind: r.kind, qty, limit: r.limit, ...(r.limit_note ? { limit_note: r.limit_note } : {}), small_hot: !!r.small_hot, small_company: !!r.small_company, score: r.score ?? null, why: r.why || [], ...(r.grade ? { grade: r.grade, grade_how: r.grade_how, grade_marks: r.grade_marks || [], grade_worries: r.grade_worries || [] } : {}), ...(r.badge ? { badge: r.badge } : {}), ...(r.size_mult ? { size_mult: r.size_mult } : {}), cost: Math.round(r.limit * qty), ...(evMul(r) > 1 ? { sox_mul: SOX_EV_MUL } : {}), ...(r.kind === 'order' ? { order_monthly: !!r.order_monthly, order_amount_oku: r.order_amount_oku ?? null, order_sales_pct: r.order_sales_pct ?? null } : {}) }
       if (r.kind === 'split') { const risk = Math.round(r.limit * 0.08 * qty); room -= risk; o.split_risk = risk }
       // 12/18 本人と決定（試し）：★決算増配は、寄りが終値×1.05 以上なら満額（残り半分）。「終値×1.05 以上になったら 指値 limit（終値×1.10）で買う」逆指値を朝の前に出す。
       //   10年の口座全体：年率 75.9／94.7／160.5% → 78.8／98.9／170.6%・一番下げ −20.0 → −19.8%（study_combined の kdaySizeHigh 2・kdayHighAt 5）。settings.kdayStrongFull が false なら出さない
@@ -3759,13 +3771,13 @@ export function orderPlan({ cash: cn, settings = {}, trades = [], events = [], s
     for (const o of evOrders) {
       if (o.kind !== 'buyback' && o.kind !== 'divup') continue
       const r = evRows.find(x => x.code === o.code && x.kind === o.kind)
-      const base = r ? evCap(r) * (Number(r.size_mult) || 1) : o.cost
+      const base = r ? evCap(r) * (Number(r.size_mult) || 1) * evMul(r) : o.cost
       const q2 = Math.max(o.qty, lot(Math.min(base * US_DOWN_MUL, o.cost + extra) / o.limit))
       extra -= (q2 - o.qty) * o.limit
       o.qty_usdown = q2
     } }
   const swNote = swRows.length === 0 ? 'スイングの候補なし' : swOrders.length ? null : tooBig === swRows.length - blocked.length ? 'どれも100株で1回の損の上限を超える' : room <= 0 ? '損の合計の空きが無い' : '現金・空きが足りない'
-  return { today, stale, cash_start: cn.cash, room_start: cn.risk_room, risk_one: riskOne, pos_cap: posCap, bunbai: bnOrders, bunbai_dropped: bnDropped, pts_sells: sells, events: evOrders, events_dropped: evDropped, events_skipped: evSkipped, swing: swOrders, swing_candidates: swRows.length, swing_cut_by_filter: swCut.length, swing_blocked_earnings: blocked, swing_ref: swOrders.length ? null : ref, swing_note: swNote, room_left: Math.round(room), cash_left: Math.round(cash) }
+  return { today, stale, sox20: sox ? { ...sox, on: soxOn, note: soxOn ? `SOX の20日が ${sox.pct}%（−10%以下）：自社株買い・増配の株数を ×1.5 にした（NASDAQ の ×1.5 と重ねがけ）` : null } : null, cash_start: cn.cash, room_start: cn.risk_room, risk_one: riskOne, pos_cap: posCap, bunbai: bnOrders, bunbai_dropped: bnDropped, pts_sells: sells, events: evOrders, events_dropped: evDropped, events_skipped: evSkipped, swing: swOrders, swing_candidates: swRows.length, swing_cut_by_filter: swCut.length, swing_blocked_earnings: blocked, swing_ref: swOrders.length ? null : ref, swing_note: swNote, room_left: Math.round(room), cash_left: Math.round(cash) }
 }
 
 export function paperStep(prev, { date, stocks = {}, cands = [], buybacks = [], usBear = false }) {
@@ -4871,7 +4883,17 @@ async function main() {
         await sleep(300)
       }
     }
-    const plan = orderPlan({ cash: cn, settings: dataOf(rd(get('--settings'))) || {}, trades, events: bb?.rows || [], scan, earnings, today, bunbai: rd(get('--bunbai')) })
+    // 12/20：SOX の20日の騰落（夜の時点で分かる最後の終値）
+    let sox = null
+    try {
+      const j = JSON.parse(await fetchText(`https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent('^SOX')}?range=3mo&interval=1d`))
+      const r = j.chart.result[0]
+      const bars = r.timestamp.map((t, i) => ({ date: new Date((t - 5 * 3600) * 1000).toISOString().slice(0, 10), c: r.indicators.quote[0].close[i] }))
+      sox = sox20(bars.filter(x => x.date < today))
+    } catch (e) {
+      errs.push('SOX の20日を確認できず（×1.5 は使わない）')
+    }
+    const plan = orderPlan({ cash: cn, settings: dataOf(rd(get('--settings'))) || {}, trades, events: bb?.rows || [], scan, earnings, today, bunbai: rd(get('--bunbai')), sox })
     plan.errors = errs
     console.log(JSON.stringify(plan, null, 2))
     return
