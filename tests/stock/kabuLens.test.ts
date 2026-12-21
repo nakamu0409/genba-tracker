@@ -1812,6 +1812,10 @@ describe('orderPlan の立会外分売（11/25）', () => {
     const r = orderPlan({ cash: cn, settings: {}, trades: [], events: [], scan: null, earnings: {}, today: '2026-11-30', bunbai })
     expect(r.bunbai.map(x => [x.code, x.qty])).toEqual([['3024', 100]])
     expect(r.bunbai_dropped.map(x => x.code)).toEqual(['9999'])
+    // 実施日が今日以前の分売は外す（申し込みは朝8:20まで）
+    const r2 = orderPlan({ cash: cn, settings: {}, trades: [], events: [], scan: null, earnings: {}, today: '2026-12-01', bunbai })
+    expect(r2.bunbai).toEqual([])
+    expect(r2.bunbai_dropped[0].why).toContain('過ぎた')
     expect(r.cash_left).toBe(200000)
   })
 })

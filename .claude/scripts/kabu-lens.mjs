@@ -3672,6 +3672,8 @@ export function orderPlan({ cash: cn, settings = {}, trades = [], events = [], s
   const bnDropped = []
   for (const r of bunbai?.open || []) {
     if (held.has(String(r.code))) { bnDropped.push({ code: r.code, name: r.name, why: '持っている銘柄' }); continue }
+    // 12/21 直した：実施日が今日以前の分売は申し込みが終わっている（朝8:20まで）。楽天のページに夜まで残ることがある
+    if (today && /^\d{4}-\d{2}-\d{2}$/.test(r.date || '') && r.date <= today) { bnDropped.push({ code: r.code, name: r.name, why: `実施日（${r.date}）が過ぎた` }); continue }
     const qty = r.unit > 0 ? r.unit : 100
     if (!(r.price > 0) || cash < r.price * qty) { bnDropped.push({ code: r.code, name: r.name, why: '現金が足りない' }); continue }
     cash -= r.price * qty
