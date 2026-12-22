@@ -3010,6 +3010,24 @@ export function lowExit(next, entry, { tp = 5, sl = 8, exitM = 780 } = {}) {
  * status が skipped・plan の記録は数えない。entry・exit・qty が数でない記録は unknown に入れる（推測で埋めない）
  * 返り値 {cash, capital（現金＋放置していない保有の時価）, invested, frozenValue, since, moves: [{date, id, kind, amount}], unknown: [id]}
  */
+/**
+ * 基準の日より後の売りで引かれる（戻る）税金。特定口座の源泉徴収 20.315%（12/22 楽天の実現損益と買付余力で確かめた。差は47円）。
+ * settings.ytdPnl＝基準の日までの、その年の楽天の実現損益。無ければ 0（今までと同じ）。負けると、その年に引かれた分だけ戻る。
+ * 年は受渡日で分かれるので、12/29 以降の売りは翌年に数える（祝日の並びで1日ずれる年がある）。買値は楽天と同じく1円未満を切り上げ
+ */
+export function taxSince(settings, trades, since) {
+  if (!ok(settings.ytdPnl)) return 0
+  const yr = d => +d.slice(0, 4) + (d.slice(5) >= '12-29' ? 1 : 0)
+  const sum = { [yr(since)]: settings.ytdPnl }
+  for (const t of trades) {
+    if (t.status !== 'closed' || !t.exitDate || t.exitDate <= since || !ok(t.entry) || !ok(t.exit) || !ok(t.qty)) continue
+    const y = yr(t.exitDate)
+    sum[y] = (sum[y] || 0) + (t.exit - Math.ceil(t.entry)) * t.qty
+  }
+  const taxOf = v => Math.floor(Math.max(0, v) * 0.20315)
+  return Object.values(sum).reduce((a, v) => a + taxOf(v), 0) - taxOf(settings.ytdPnl)
+}
+
 /** 資金の一番高いとき（settings.capitalPeak）から ddStopPct（既定25）%以上下げていれば stop: true（新しい買いを止める） */
 export function drawdownStop(settings = {}, capital = settings.capital) {
   const peak = Math.max(ok(settings.capitalPeak) ? settings.capitalPeak : 0, ok(capital) ? capital : 0)
@@ -3041,6 +3059,8 @@ export function cashNow(settings, trades) {
     }
   }
   moves.sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0))
+  const tax = taxSince(settings, trades, since)
+  cash -= tax
   // 本人が放置すると決めた保有（frozen）は、資金に数えない（1回の損失の上限などの計算に入れないため）。frozenValue に別に出す
   const val = t => (ok(t.last) ? t.last : t.entry || 0) * (t.qty || 0)
   const invested = trades.filter(t => t.status === 'open' && !t.frozen).reduce((s, t) => s + val(t), 0)
@@ -3061,7 +3081,7 @@ export function cashNow(settings, trades) {
   })
   const open_risk = positions_risk.some(x => !ok(x.risk)) ? null : positions_risk.reduce((a, x) => a + x.risk, 0)
   const risk_room = ok(risk_cap) && ok(open_risk) ? risk_cap - open_risk : null
-  return { cash: Math.round(cash), capital, invested: Math.round(invested), frozenValue: Math.round(frozenValue), capitalPeak, drawdown_pct, dd_stop: ddStop.stop, since, base, moves, unknown, risk_one, pos_cap, risk_cap, open_risk, risk_room, positions_risk }
+  return { cash: Math.round(cash), capital, tax, invested: Math.round(invested), frozenValue: Math.round(frozenValue), capitalPeak, drawdown_pct, dd_stop: ddStop.stop, since, base, moves, unknown, risk_one, pos_cap, risk_cap, open_risk, risk_room, positions_risk }
 }
 
 // ---- 答えが出終わった記録を1日1件にまとめる（記録帳のデータベースは全部で25,000件まで）----------------
