@@ -2,7 +2,7 @@
 // ・日足は research/wide.json（Yahoo の10年分・約1,400銘柄。今も上場している銘柄だけ＝生き残りの偏りがある）
 // ・比べる相手と地合いは swing/bench1306.json（TOPIX 連動ETF）
 import { readFileSync } from 'node:fs'
-import { analyze, surgePullback, tickFloor } from '../../../.claude/scripts/kabu-lens.mjs'
+import { analyze, surgePullback, tickFloor, parseBuybackPdf } from '../../../.claude/scripts/kabu-lens.mjs'
 
 export const SLIP = 0.001
 
@@ -102,6 +102,20 @@ function eventSignals(stocks, irev, irh, minTurn = 1e8) {
   const isDiv = t => (/増配/.test(t) || (process.env.SPDIV && (process.env.SPDIV === 'kinen' ? /記念配当/ : /(特別配当|記念配当)/).test(t) && !/剰余金の配当/.test(t))) && !/(減配|無配|下方|訂正)/.test(t)
   const isSplit = t => /株式分割/.test(t) && !/(結果|延期|中止|訂正)/.test(t)
   const isOrder = t => /受注/.test(t) && !/(訂正|損失|取消)/.test(t)
+  // WAKU=1（12/22 本人「題名が違うで外すの本当にいいの？」）：題名が「自己株式の取得枠設定」などで isB に入らない自社株買いも、
+  //   開示 PDF（research/waku_pdfs.json・fetch_waku_pdfs.mjs）で取得の割合が WAKU_MIN%（既定2）以上・ToSTNeT でないものだけ buyback に足す（ev.waku に割合など）
+  const WK = {}
+  if (process.env.WAKU) {
+    try {
+      const J = JSON.parse(readFileSync(new URL('../waku_pdfs.json', import.meta.url), 'utf-8'))
+      const min = Number(process.env.WAKU_MIN) || 2
+      for (const [k, v] of Object.entries(J)) {
+        if (!v?.text) continue
+        const pb = parseBuybackPdf(v.text)
+        if ((pb.pct ?? 0) >= min && !/ToSTNeT|ＴｏＳＴＮｅＴ/i.test(v.text) && v.title) WK[k] = { pct: pb.pct, days: pb.days, method: pb.method, title: v.title }
+      }
+    } catch {}
+  }
   const out = []
   for (const [code, list] of Object.entries(irev)) {
     const st = stocks[code]
@@ -111,7 +125,8 @@ function eventSignals(stocks, irev, irh, minTurn = 1e8) {
     const seen = new Set()
     for (const r of list) {
       if (r.time < '15:00') continue
-      const kind = isB(r.title) ? 'buyback' : isDiv(r.title) ? 'divup' : isSplit(r.title) ? 'split' : isOrder(r.title) ? 'order' : null
+      const wk = !isB(r.title) && WK[`${code}|${r.date}`]?.title === r.title ? WK[`${code}|${r.date}`] : null
+      const kind = isB(r.title) || wk ? 'buyback' : isDiv(r.title) ? 'divup' : isSplit(r.title) ? 'split' : isOrder(r.title) ? 'order' : null
       if (!kind) continue
       // KDAY=divup など（12/4 本人の問い）：決算と同じ日の企業の行動も kday: true を付けて残す（study_combined は cfg.kday のときだけ使う）
       const kday = kd.has(r.date) || list.some(x => x.date === r.date && /決算/.test(x.title))
@@ -127,6 +142,7 @@ function eventSignals(stocks, irev, irh, minTurn = 1e8) {
       m25 /= 25
       const ev = { code, i, date: r.date, kind, time: r.time, close: B[i].c, limit: tickFloor(B[i].c * 1.02) }
       if (kday) ev.kday = true
+      if (wk) ev.waku = wk
       if (kind === 'buyback') {
         const repeat = allB.some(d => d < r.date && d >= String(Number(r.date.slice(0, 4)) - 1) + r.date.slice(4))
         ev.score = (!repeat ? 1 : 0) + (r.time < '15:30' ? 1 : 0) + (B[i].c < m25 ? 1 : 0)

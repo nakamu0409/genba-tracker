@@ -218,6 +218,8 @@ try {
 } catch {
   BBD = {}
 }
+// WAKU=1：題名の違う自社株買い（lib_signals の ev.waku）の割合・日数も BBD に入れる（割合2%以上を良い条件に数える・小さい会社の大きい自社株買いの判定にも使う）
+for (const e of D.events) if (e.waku) BBD[`${e.code}|${e.date}|${e.time}`] = { pct: e.waku.pct, days: e.waku.days, method: e.waku.method }
 // bbDip（12/18 本人の問い・study_bb_dipswing.mjs）：小さい会社の大きい自社株買い（取得の割合2%以上・20日売買代金3億円未満）を発表した会社が、
 //   発表のあとの高値から bbDipX%（既定12）下げた最初の日（発表の2日後〜取得期間の中・最大 bbDipW 営業日、既定60）の次の寄りで、資産の bbDipPct%（既定10）を買い、bbDipDays 日（既定20）後の引けで売る。bbDipSL＝損切り%（0＝なし）
 const BBDIPM = new Map()
