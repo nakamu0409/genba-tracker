@@ -526,7 +526,7 @@ function run(P) {
     if (P.tracks.events) {
       const LB = P.evLook ?? 20
       const r20 = e => { const B = stocks[e.code].bars; return e.i >= LB ? B[e.i].c / B[e.i - LB].c : 1 }
-      const evList = (EV.get(pd) || []).filter(x => (!x.kday || P.kday) && (x.kind !== 'order' || P.orders) && (x.kind !== 'revup' || (P.revup && x.revPct >= (P.revMin ?? 10) && x.revPct < (P.revMax ?? 20))) && (!x.small || (P.smallMin && stocks[x.code].turn[x.i] >= P.smallMin && (!P.smallKinds || P.smallKinds.includes(x.kind)))) && (P.evAll || evRank(x) < 9))
+      const evList = (EV.get(pd) || []).filter(x => !(P.kindOff && P.kindOff.includes(x.kday ? 'kday_' + x.kind : x.kind)) && (!x.kday || P.kday) && (x.kind !== 'order' || P.orders) && (x.kind !== 'revup' || (P.revup && x.revPct >= (P.revMin ?? 10) && x.revPct < (P.revMax ?? 20))) && (!x.small || (P.smallMin && stocks[x.code].turn[x.i] >= P.smallMin && (!P.smallKinds || P.smallKinds.includes(x.kind)))) && (P.evAll || evRank(x) < 9))
       if (P.evOrder === 'mom') evList.sort((a, b) => r20(b) - r20(a))
       else if (P.evOrder === 'rev') evList.sort((a, b) => r20(a) - r20(b))
       else if (P.evOrder === 'rankmom') evList.sort((a, b) => evRank(a) - evRank(b) || r20(b) - r20(a))
@@ -980,6 +980,41 @@ if (process.env.REACH) {
       rows.push({ y1: y1a.length ? Math.round(y1a[Math.floor(y1a.length / 2)]) : null, start: st, avail: Math.round(rows.avail), months: got.length * 2 > ms.length ? Math.round(got[Math.floor(ms.length / 2)] ?? got[got.length - 1]) : null })
     }
     out.push({ id: w.id, name: w.name, rows })
+  }
+  console.log(JSON.stringify(out))
+  process.exit(0)
+}
+if (process.env.ABL) {
+  // 決まりを1つずつ外して、役に立っているかを見る（12/22 夜）：ABL=<WHATIF と同じ JSON> SEEDS=16。10年を1年ずつに切り、毎年いまの元手から始める（元手がふくらんだ後の年に引っぱられないように）。
+  // 出力：設定ごとに、年ごとの増減%（順番の平均）と、月ごとの増減（log・順番の平均）。まとめは study_ablation.py
+  const NS = Number(process.env.SEEDS) || 16
+  const out = []
+  for (const w of JSON.parse(readFileSync(process.env.ABL, 'utf-8'))) {
+    const mon = {}
+    const years = []
+    const dd = []
+    let n = 0
+    for (let y = 2016; y <= 2025; y++) {
+      const g = []
+      for (let k = 1; k <= NS; k++) {
+        SEED = k
+        const P = { ...BASE, ...w.cfg, start: `${y}-11-19`, end: `${y + 1}-11-19`, order: 'random' }
+        if (y === 2025) P.end = undefined
+        const { hist, trades } = run(P)
+        n += trades.length
+        let pm = P.capital
+        let pk = P.capital, md = 0
+        for (const h of hist) { pk = Math.max(pk, h.equity); md = Math.min(md, (h.equity / pk - 1) * 100) }
+        dd.push({ y, md })
+        const me = new Map()
+        for (const h of hist) me.set(h.date.slice(0, 7), h.equity)
+        for (const [m, e] of me) { (mon[`${y}|${m}`] ||= []).push(Math.log(e / pm)); pm = e }
+        g.push(Math.log(pm / P.capital))
+      }
+      years.push(g.reduce((x, v) => x + v, 0) / NS * 100)
+    }
+    out.push({ name: w.name, trades: Math.round(n / NS), years, dd: years.map((_, i) => { const l = dd.filter(x => x.y === 2016 + i).map(x => x.md); return l.reduce((x, v) => x + v, 0) / l.length }), mon: Object.fromEntries(Object.entries(mon).map(([m, a]) => [m, a.reduce((x, v) => x + v, 0) / a.length * 100])) })
+    console.error(w.name)
   }
   console.log(JSON.stringify(out))
   process.exit(0)
