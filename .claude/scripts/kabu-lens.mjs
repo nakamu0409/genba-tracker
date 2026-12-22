@@ -4921,6 +4921,50 @@ export async function fetchPts(codes, { ranking = true, pages = 2 } = {}) {
 }
 
 /** Yahoo Finance から日足を取る。range は 3y（既定）や 10y など */
+/**
+ * 売買の通知表（12/22）。売り終わった1件を、もうけではなく「買い方・売り方が今の決まりどおりか」で採点する。
+ * bars はその銘柄の日足。夜の PTS で買った記録の date は「買った夜の日付」と「次の営業日」の両方があるので、売った日と比べて決める
+ * 返り値：buy・sell は ok / ng / none（決まりなし・確認できず）。plan＝決まりどおりだった場合の損益（上限より上の買いは「買わない」＝0円）。スイングは null
+ */
+export function tradeCard(t, bars) {
+  const out = { id: t.id, code: t.code, name: t.name, date: t.date, exitDate: t.exitDate, style: t.style, rule: t.rule === 'no' ? 'no' : 'yes', pnl: Math.round((t.exit - t.entry) * t.qty), buy: 'none', sell: 'none', plan: null }
+  const text = String(t.reason || '')
+  const buyText = t.fills ? String(t.fills).split(/売り/)[0] : `${text} ${t.note || ''}`
+  out.night = /PTS|夜間|夜/.test(buyText)
+  const at = bars.findIndex(b => b.date >= t.date)
+  if (at < 1 || !(t.entry > 0) || !(t.exit > 0) || !(t.qty > 0)) return out
+  const bunbai = /立会外分売/.test(text)
+  // refI＝上限の元になる終値の日、sellI＝1日勝負の売る日
+  const evening = out.night && t.exitDate > t.date
+  const refI = evening && bars[at].date === t.date ? at : at - 1
+  const sellI = refI + 1
+  const ref = bars[refI].c
+  const up = (t.entry / ref - 1) * 100
+  if (Math.abs(up) < 50) out.up_pct = round(up, 1)
+  const rule = out.rule === 'yes'
+  const mult = t.style === 'swing' || bunbai ? null : !rule ? (out.night ? 1.04 : null) : /★決算増配/.test(text) ? 1.1 : /小さめの会社/.test(text) ? 1.08 : /自社株買い/.test(text) ? 1.04 : /増配|配当|受注|上方修正|分割/.test(text) ? 1.02 : null
+  if (mult && out.up_pct !== undefined) {
+    out.limit = tickFloor(ref * mult)
+    out.buy = t.entry <= out.limit + 0.05 ? 'ok' : 'ng'
+  }
+  if (t.style === 'swing') {
+    if (ok(t.stop) && t.exit <= t.stop * 1.01) out.sell = 'ok'
+    else if (ok(t.target) && t.exit >= t.target * 0.995) out.sell = 'ok'
+    else if (t.holdUntil && t.exitDate >= t.holdUntil) out.sell = 'ok'
+    else if (ok(t.stop) || ok(t.target)) out.sell = 'ng'
+    return out
+  }
+  const day = bars[sellI]
+  // 株式分割（5営業日持つ）と、昼に買って次の日に持ち越した分は、売り方の決まりをここでは決められない
+  if (/分割/.test(text) || !day || (!evening && t.exitDate !== day.date)) return out
+  out.planDate = day.date
+  out.planClose = day.c
+  out.sell = t.exitDate === day.date && Math.abs(t.exit / day.c - 1) < 0.001 ? 'ok' : 'ng'
+  out.sell_diff = Math.round((t.exit - day.c) * t.qty)
+  out.plan = out.buy === 'ng' ? 0 : Math.round((day.c - t.entry) * t.qty)
+  return out
+}
+
 export async function fetchYahoo(ticker, range = '3y') {
   const url = `https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(ticker)}?range=${range}&interval=1d`
   try {
@@ -5085,6 +5129,23 @@ async function main() {
     const missing = []
     for (const c of ['considered', 'intraday', 'alerts', 'pts_watch', 'debates']) { const r = read(c); if (r) db[c] = r; else missing.push(c) }
     console.log(JSON.stringify({ ...healthCheck(db, today), not_read: missing }, null, 2))
+    return
+  }
+  if (args.includes('--trade-cards')) {
+    // --trade-cards <trades のフォルダ> [--from YYYY-MM-DD]：売り終わった売買の通知表。放置の保有がある銘柄は除く
+    const p = args[args.indexOf('--trade-cards') + 1]
+    const from = args.includes('--from') ? args[args.indexOf('--from') + 1] : '2026-11-24'
+    const all = readdirSync(p).filter(n => n.endsWith('.json') && !n.startsWith('.')).map(n => ({ ...JSON.parse(readFileSync(`${p}/${n}`, 'utf-8')), id: n.replace(/\.json$/, '') }))
+    const frozen = new Set(all.filter(t => t.frozen).map(t => t.code))
+    const list = all.filter(t => t.status === 'closed' && t.date >= from && !frozen.has(t.code)).sort((a, b) => (a.exitDate < b.exitDate ? 1 : -1))
+    const rows = []
+    const errors = []
+    const cache = {}
+    await Promise.all([...new Set(list.map(t => t.code))].map(async c => {
+      try { cache[c] = (await fetchYahoo(`${c}.T`, '6mo')).bars } catch { errors.push(c) }
+    }))
+    for (const t of list) if (cache[t.code]) rows.push(tradeCard(t, cache[t.code]))
+    console.log(JSON.stringify({ made_at: new Date().toISOString(), from, rows, errors }, null, 1))
     return
   }
   if (args.includes('--cash-now')) {

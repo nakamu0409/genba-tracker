@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 // @ts-expect-error 型定義のない .mjs スクリプト
-import { parseMonthlyOrderPdf, eventGrade as eventGrade2, kdayContent, paperIndex, pickKdayEvents, kdayExpect, revupPct, isOfferingTitle, eventExtraSkip, parseRakutenIpo, buybackPurpose, goingConcernFromText, latestTanshinPdf, parseGoingConcern, isOrderTitle, parseOrderPdf, orderSizeNote, isMonthlyOrderTitle, parseBunbaiPage, expectCheck, orderPlan, isDipFirst, isMarginFirst, parseKabutanMargin, swingEntryVariants, eventExitVariants, liveStudyDay, mergeLiveStudy, below200, parseBuybackPdf, drawdownStop, nikkeiFutBrief, pickYutaiEnd, isPreHoliday, nextTradingDate, crashSignal, worldBrief, parseTanshin, cashNow, healthCheck, prevTradingDate, taxSince, surgePullback, archiveMerge, lowExit, marksOutcomes, mergeMarks, nextDayOutcome, mergeNextDay, parseKabutanFinance, splitFiveMin, paperNew, paperStep, pickSwingToSell, keepEventRow, paperSummary, paperInputOf, paperInputFromFive, paperReplay, isBuybackTitle, tickFloor, tickCeil, pickBuybacks, buybackScore, pickEvents, isDividendUpTitle, isSplitTitle, earningsMomentum, intradayWideDay, mergeIntradayWide, intradayReplay, intradayView, intradayContext, intradayOutcome, mergeIntradayStats, parseDilution, summarizeDilution, afternoonResult, returnCorrelation, candidateRow, signalsReport, consideredOutcome, mergeConsideredStats, summarizeConsideredStats, estimateNextEarnings, parseIrbankHistory, parseMatsuiRanking, parseTdnetList, tagTdnet, kessanOutcome, mergeKessanStats, summarizeKessanStats, classifyKessan, parseKabutanKessanList, businessDaysBetween, parseKabutanEarningsDate, preTradeCheck, analyze, atr, backtest, chaseFeatures, chaseRisk, dipRisk, mergeMoverStats, parseKabutanNews, summarizeMoverStats, ema, evaluateSignal, isTseCode, parseKabutanMovers, parseKabutanRanking, parseKabutanStock, parseYahoo, parseYahooNow, percentRank, rma, rsi, sma, summarize } from '../../.claude/scripts/kabu-lens.mjs'
+import { parseMonthlyOrderPdf, eventGrade as eventGrade2, kdayContent, paperIndex, pickKdayEvents, kdayExpect, revupPct, isOfferingTitle, eventExtraSkip, parseRakutenIpo, buybackPurpose, goingConcernFromText, latestTanshinPdf, parseGoingConcern, isOrderTitle, parseOrderPdf, orderSizeNote, isMonthlyOrderTitle, parseBunbaiPage, expectCheck, orderPlan, isDipFirst, isMarginFirst, parseKabutanMargin, swingEntryVariants, eventExitVariants, liveStudyDay, mergeLiveStudy, below200, parseBuybackPdf, drawdownStop, nikkeiFutBrief, pickYutaiEnd, isPreHoliday, nextTradingDate, crashSignal, worldBrief, parseTanshin, cashNow, healthCheck, prevTradingDate, taxSince, surgePullback, archiveMerge, lowExit, marksOutcomes, mergeMarks, nextDayOutcome, mergeNextDay, parseKabutanFinance, splitFiveMin, paperNew, paperStep, pickSwingToSell, keepEventRow, paperSummary, paperInputOf, paperInputFromFive, paperReplay, isBuybackTitle, tickFloor, tickCeil, pickBuybacks, buybackScore, pickEvents, isDividendUpTitle, isSplitTitle, earningsMomentum, intradayWideDay, mergeIntradayWide, intradayReplay, intradayView, intradayContext, intradayOutcome, mergeIntradayStats, parseDilution, summarizeDilution, afternoonResult, returnCorrelation, candidateRow, signalsReport, consideredOutcome, mergeConsideredStats, summarizeConsideredStats, estimateNextEarnings, parseIrbankHistory, parseMatsuiRanking, parseTdnetList, tagTdnet, kessanOutcome, mergeKessanStats, summarizeKessanStats, classifyKessan, parseKabutanKessanList, businessDaysBetween, parseKabutanEarningsDate, preTradeCheck, analyze, atr, backtest, chaseFeatures, chaseRisk, dipRisk, mergeMoverStats, parseKabutanNews, summarizeMoverStats, ema, evaluateSignal, isTseCode, parseKabutanMovers, parseKabutanRanking, parseKabutanStock, parseYahoo, parseYahooNow, percentRank, rma, rsi, sma, summarize, tradeCard } from '../../.claude/scripts/kabu-lens.mjs'
 
 type Bar = { date: string, o: number, h: number, l: number, c: number, v: number }
 
@@ -2103,5 +2103,31 @@ describe('healthCheck（12/22：仕組みの自己点検）', () => {
     db.trades.push({ id: 'pts', date: '2026-12-23', status: 'open', entry: 1, qty: 1, rule: 'yes', style: 'day' })
     db.settings.main.cash = 999
     expect(ids(db)).toEqual([])
+  })
+})
+
+describe('tradeCard（売買の通知表）', () => {
+  const bar = (date: string, c: number) => ({ date, o: c, h: c, l: c, c, v: 1000 })
+  const bars = [bar('2026-12-07', 90), bar('2026-12-08', 100), bar('2026-12-09', 103), bar('2026-12-10', 98)]
+  const base = { id: 'x', code: '9999', name: '見本', style: 'day', qty: 100, reason: '自社株買い', status: 'closed' }
+  it('夜に上限の内で買い、翌日の大引けで売れば、どちらも決まりどおり', () => {
+    const c = tradeCard({ ...base, rule: 'yes', date: '2026-12-08', exitDate: '2026-12-09', entry: 102, exit: 103, fills: '買い 100株@102（夜の PTS）' }, bars)
+    expect(c).toMatchObject({ buy: 'ok', sell: 'ok', limit: 104, pnl: 100, plan: 100 })
+  })
+  it('夜の買いを次の営業日の日付で記録していても、前の日の終値と比べる', () => {
+    const c = tradeCard({ ...base, rule: 'yes', date: '2026-12-09', exitDate: '2026-12-09', entry: 102, exit: 103, fills: 'PTS（JNX夜間）100@102' }, bars)
+    expect(c).toMatchObject({ limit: 104, planDate: '2026-12-09', sell: 'ok' })
+  })
+  it('自分の判断で終値の+4%より上なら、決まりどおりなら買わない＝0円', () => {
+    const c = tradeCard({ ...base, rule: 'no', reason: '本人の判断', date: '2026-12-08', exitDate: '2026-12-10', entry: 109, exit: 98, fills: '買い 100@109（PTS・JNX）' }, bars)
+    expect(c).toMatchObject({ buy: 'ng', sell: 'ng', pnl: -1100, plan: 0, planDate: '2026-12-09' })
+  })
+  it('日中の自分の判断には、値段の上限が無い。売りの PTS は買いの PTS と数えない', () => {
+    const c = tradeCard({ ...base, rule: 'no', reason: '本人の判断', date: '2026-12-09', exitDate: '2026-12-09', entry: 110, exit: 103, fills: '買い 100@110（東証）。売り 100@103（PTS）' }, bars)
+    expect(c).toMatchObject({ night: false, buy: 'none', sell: 'ok' })
+  })
+  it('スイングは損切り・目標・期限で売れたかだけを見る', () => {
+    const c = tradeCard({ ...base, style: 'swing', rule: 'yes', date: '2026-12-08', exitDate: '2026-12-10', entry: 100, exit: 98, stop: 90, target: 130 }, bars)
+    expect(c).toMatchObject({ sell: 'ng', plan: null })
   })
 })
