@@ -2166,7 +2166,7 @@ describe('月次の売上（12/22〜 試し）', () => {
   })
   it('注文票：半分の金額で、設定で止められる', () => {
     const e = { ...monthlySalesEvent({ ...base, close_date: '2026-12-22' }, { yoy: 8, prev3: 0, change: 8 }) }
-    const cash = { cash: 900000, risk_room: 14000, risk_one: 4700, pos_cap: 580000, positions_risk: [] }
+    const cash = { cash: 600000, risk_room: 10000, risk_one: 3000, pos_cap: 500000, positions_risk: [] }
     const a = orderPlan({ cash, settings: {}, trades: [], events: [e], scan: { date: '2026-12-22', rows: [] }, today: '2026-12-22' } as any)
     expect(a.events[0]).toMatchObject({ code: '9999', qty: 200, limit: 1020 })
     expect(orderPlan({ cash, settings: { msalesTrial: false }, trades: [], events: [e], scan: { date: '2026-12-22', rows: [] }, today: '2026-12-22' } as any).events.length).toBe(0)
