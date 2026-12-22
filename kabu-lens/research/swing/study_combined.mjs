@@ -253,7 +253,23 @@ const OFFER = (() => { const m = {}; for (const f of ['irevents.json', 'irevents
 const offeringNear = (c, d) => (OFFER[c] || []).some(x => Math.abs(new Date(x) - new Date(d)) <= 864e5)
 // bbShortAdd（12/14 本人の問い：ティラドの取得期間が短いのは良いか。study_bb_size：3か月以内は直近 +1.38%、6か月超は3つの期間とも一番弱い）：取得期間が bbShortAdd 日以内なら良い条件を1つ足す
 let BB_SHORT = 0
-const bbScore = e => (e.score ?? 0) + ((BBD[`${e.code}|${e.date}|${e.time}`]?.pct ?? 0) >= 2 ? 1 : 0) + (BB_SHORT && (BBD[`${e.code}|${e.date}|${e.time}`]?.days ?? 999) <= BB_SHORT ? 1 : 0)
+// bbLagAdd / bbLagCut（12/22 study_bb_startlag.py）：取得の始まりが発表から何日先か（buyback_pdfs.json の本文）。bbLagAdd 日以内なら良い条件に1つ足す。bbLagCut 日以上先なら買わない
+let BB_LAG = 0, BB_LAGCUT = 0
+const BBLAG = {}
+try {
+  const J = JSON.parse(readFileSync(new URL('../buyback_pdfs.json', import.meta.url), 'utf-8'))
+  const zz = t => t.replace(/[０-９]/g, c => String.fromCharCode(c.charCodeAt(0) - 0xfee0)).replace(/\s+/g, '')
+  for (const [k, v] of Object.entries(J)) {
+    if (!v?.text) continue
+    const m = zz(v.text).match(/取得(?:期間|する期間)[^0-9]*?(20\d\d)年(\d{1,2})月(\d{1,2})日/)
+    if (!m) continue
+    const d = k.split('|')[1]
+    const lag = Math.round((Date.UTC(+m[1], +m[2] - 1, +m[3]) - Date.parse(d + 'T00:00:00Z')) / 864e5)
+    if (lag >= -5 && lag < 800) BBLAG[k] = lag
+  }
+} catch {}
+const lagOf = e => BBLAG[`${e.code}|${e.date}`] ?? (e.waku?.lag ?? null)
+const bbScore = e => (BB_LAGCUT && (lagOf(e) ?? -1) >= BB_LAGCUT ? -9 : 0) + (BB_LAG && lagOf(e) !== null && lagOf(e) <= BB_LAG ? 1 : 0) + (e.score ?? 0) + ((BBD[`${e.code}|${e.date}|${e.time}`]?.pct ?? 0) >= 2 ? 1 : 0) + (BB_SHORT && (BBD[`${e.code}|${e.date}|${e.time}`]?.days ?? 999) <= BB_SHORT ? 1 : 0)
 // bbPurpose（11/27 本人の希望：取得の割合の2%より目的が大事）：自社株買いの PDF（../buyback_pdfs.json）の目的が 株主還元か M&A で、良い条件（e.score、割合を含まない）が1つ以上のものだけ買う（bbSizeRule の代わり）
 let BBP = {}
 try { const { buybackPurpose } = await import('../../../.claude/scripts/kabu-lens.mjs'); const J = JSON.parse(readFileSync(new URL('../buyback_pdfs.json', import.meta.url), 'utf-8')); for (const [k, v] of Object.entries(J)) if (v.text) BBP[k] = buybackPurpose(v.text) } catch { BBP = {} }
@@ -385,6 +401,8 @@ function swingDaysFor(P, d) {
 }
 function run(P) {
   BB_SHORT = P.bbShortAdd || 0
+  BB_LAG = P.bbLagAdd || 0
+  BB_LAGCUT = P.bbLagCut || 0
   SL = SLIP * (P.slipMult ?? 1)
   let cash = P.capital
   // parkEtf：使っていない現金を毎日の引けで TOPIX 連動ETF に置き、翌朝の買い（企業の行動・スイング）に要る分だけ前の夜のPTSで売る（前の日の終値から parkCost%（既定0.2%）不利）。parkBuffer：資金の何%は現金のまま残すか
@@ -535,7 +553,7 @@ function run(P) {
         if (P.orderNoRegular && e.kind === 'order' && ORDREG.has(`${e.code}|${e.date}`)) continue
         if (P.divStrict && e.kind === 'divup' && !/記念|特別|累進|配当方針|株主還元方針/.test(DIVT[`${e.code}|${e.date}`] || '') && (new Date(d) - new Date(pd)) / 864e5 < 3) continue
         if (P.bbPurpose === true && e.kind === 'buyback') { if (!bbPurposeOk(e)) continue }
-        else if (P.bbPurpose === 'add' && e.kind === 'buyback') { if (!(bbScore(e) >= 2 || bbPurposeOk(e))) continue }
+        else if (P.bbPurpose === 'add' && e.kind === 'buyback') { if (!(bbScore(e) >= 2 || (bbPurposeOk(e) && !(BB_LAGCUT && (lagOf(e) ?? -1) >= BB_LAGCUT)))) continue }
         // 'nosize'（11/27 本人の案：割合2%の条件を外す）：良い条件（割合を数えない）2つ以上、または還元かM&Aで良い条件1つ以上。'nosize2'＝良い条件2つ以上だけ（割合も目的も見ない）
         // 'addexcl'＝add に加えて、株式報酬・その他で割合2%未満を外す
         else if (P.bbPurpose === 'addexcl' && e.kind === 'buyback') { const pu = BBP[`${e.code}|${e.date}`]; const pct = BBD[`${e.code}|${e.date}|${e.time}`]?.pct ?? 0; if (!(bbScore(e) >= 2 || bbPurposeOk(e)) || ((pu === 'comp' || pu === 'other') && pct < 2)) continue }
