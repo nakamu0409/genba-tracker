@@ -8,7 +8,7 @@
 //  ・tsurare：つられ下げ（TOPIX の窓 −2.5% 以下の日に、窓 −5% 以下・300円以上の株をその日の寄りで。5日。同じく10%・2件）
 //  ・etf：TOPIX 連動ETF が1日で −3% 以下 → 翌日の寄りで ETF を資金の20%、20日
 // 期間：10年・前半（〜2021-11-18）・後半（2021-11-19〜2025-11-13）・最後の確認（2025-11-14〜）
-import { readFileSync } from 'node:fs'
+import { readFileSync, writeFileSync } from 'node:fs'
 import { loadAll, SLIP, mean, fmt, simulate } from './lib_signals.mjs'
 
 const D = loadAll({ withOrders: !!process.env.ORDERS })
@@ -276,6 +276,21 @@ try { const { buybackPurpose } = await import('../../../.claude/scripts/kabu-len
 // bbC（12/9 本人の問い：C の自社株買いを考えると勝率は上がるか）：C＝取得の割合10%以上か、総額が20日平均の売買代金より小さい。'skip'＝買わない／'half'＝株数を半分
 const BBAMT = {}
 try { const { parseBuybackPdf } = await import('../../../.claude/scripts/kabu-lens.mjs'); const J = JSON.parse(readFileSync(new URL('../buyback_pdfs.json', import.meta.url), 'utf-8')); for (const [k, v] of Object.entries(J)) if (v.text) { const pb = parseBuybackPdf(v.text); BBAMT[k] = { amt: pb.amount_oku, pct: pb.pct } } } catch {}
+// WAKU=1 の回は目的・総額を waku_pdfs.json から入れる（12/22 夜：これが抜けていて、目的が株主還元でも良い条件に数えていなかった）
+if (process.env.WAKU) {
+  const { buybackPurpose, parseBuybackPdf } = await import('../../../.claude/scripts/kabu-lens.mjs')
+  const J = JSON.parse(readFileSync(new URL('../waku_pdfs.json', import.meta.url), 'utf-8'))
+  let n = 0
+  for (const e of D.events) {
+    const k = `${e.code}|${e.date}`
+    if (!e.waku || !J[k]?.text) continue
+    const pb = parseBuybackPdf(J[k].text)
+    BBP[k] = buybackPurpose(J[k].text)
+    BBAMT[k] = { amt: pb.amount_oku, pct: pb.pct }
+    n++
+  }
+  console.error('WAKU の回', n, '目的が還元・M&A', D.events.filter(e => e.waku && ['return', 'ma'].includes(BBP[`${e.code}|${e.date}`])).length)
+}
 let KES = null
 const kdayTone = (code, date) => { KES ||= JSON.parse(readFileSync(new URL('../kessan.json', import.meta.url), 'utf-8')); const t = (KES[code] || []).filter(x => x.t.slice(0, 10) === date).map(x => x.title).join(' '); if (!t) return null; const g = (t.match(/上方修正|上振れ|増益|最高益|黒字浮上|黒字転換/g) || []).length, b = (t.match(/下方修正|下振れ|減益|赤字|減収/g) || []).length; return g > b ? 'good' : b > g ? 'bad' : 'mixed' }
 const isBbC = e => { if (e.kind !== 'buyback') return false; const a = BBAMT[`${e.code}|${e.date}`]; const pct = BBD[`${e.code}|${e.date}|${e.time}`]?.pct ?? a?.pct ?? 0; const turn = stocks[e.code]?.turn[e.i]; return pct >= 10 || (a?.amt > 0 && turn > 0 && a.amt * 1e8 < turn) }
@@ -440,7 +455,7 @@ function run(P) {
     const held = new Set(pos.map(p => p.code))
     const close = (p, price, reason) => {
       cash += p.qty * price
-      trades.push({ track: p.track, pnl: (price - p.entry) * p.qty, reason, exitDate: d })
+      trades.push({ track: p.track, code: p.code, entryDate: p.entryDate, pnl: (price - p.entry) * p.qty, cost: p.entry * p.qty, reason, exitDate: d })
     }
     const fixed = (track, code, pct, holdDays, sl) => {
       const x = barOf(code)
@@ -969,16 +984,36 @@ if (process.env.REACH) {
   console.log(JSON.stringify(out))
   process.exit(0)
 }
+const P0cap = w => w.cfg.capital ?? BASE.capital
+if (process.env.TOPTR) {
+  // 直近の期間で、もうけが少ない売買に偏っていないか（12/22 夜）：TOPTR=<WHATIF と同じ JSON>。順番5回。やり方ごとに、売買ごとの資産への効き（log %）の合計と、上から3件・5件を除いた合計
+  const w = JSON.parse(readFileSync(process.env.TOPTR, 'utf-8'))[0]
+  const [, po] = PER[PER.length - 1]
+  for (let k = 1; k <= 5; k++) {
+    SEED = k
+    const { hist, trades } = run({ ...BASE, ...w.cfg, ...po, order: 'random' })
+    const eqAt = new Map(hist.map(h => [h.date, h.equity]))
+    if (k === 1) console.log('売買の項目', Object.keys(trades[0]).join(','))
+    const g = {}
+    for (const t of trades) (g[t.track] ||= []).push({ ...t, v: t.pnl / (eqAt.get(t.exitDate ?? t.outDate ?? t.date) ?? NaN) * 100 })
+    console.log('順番', k, Object.entries(g).map(([tk, l]) => { const v = l.map(x => x.v).sort((x, y) => y - x); const sm = a => a.reduce((x, y) => x + y, 0).toFixed(1); return `${tk} ${l.length}回 合計${sm(v)} 上3除く${sm(v.slice(3))} 上5除く${sm(v.slice(5))}` }).join(' / '))
+    if (process.env.TOPOUT) { (globalThis.TO ||= []).push({ k, start: hist[0].date, end: hist[hist.length - 1].date, first: P0cap(w), last: hist[hist.length - 1].equity, trades: Object.values(g).flat() }); writeFileSync(process.env.TOPOUT, JSON.stringify(globalThis.TO)) }
+    if (k === 1) for (const t of (g.swing || []).sort((x, y) => y.v - x.v).slice(0, 6)) console.log('  ', t.code, t.date ?? '', t.exitDate ?? '', t.v.toFixed(1))
+  }
+  process.exit(0)
+}
 if (process.env.WHATIF) {
   // もしもの試算（記録帳の whatif 用）：WHATIF=<[{id, name, cfg}] の JSON ファイル>。でたらめな順番20回の真ん中。10年の最後の資産・年率・一番下げ・期間ごとの年率・やり方ごとの回数
   const list = JSON.parse(readFileSync(process.env.WHATIF, 'utf-8'))
-  const md = a => [...a].sort((x, y) => x - y)[10]
+  const NS = Number(process.env.SEEDS) || 20 // SEEDS：でたらめな順番の回数。SEEDS を付けると、順番ごとの年率と月ごとの増減（順番の平均）も出す（差が偶然の範囲かを見る。study_noise.py）
+  const md = a => [...a].sort((x, y) => x - y)[Math.floor(a.length / 2)]
   const out = []
   for (const w of list) {
     const P0 = { ...BASE, ...w.cfg, tracks: { ...BASE.tracks, ...(w.cfg.tracks || {}) } }
     if (w.cfg.tracks) P0.tracks = w.cfg.tracks
     const per = PER.map(() => ({ c: [], d: [] }))
     const eq = []
+    const monAll = {}
     const mon = []
     const yr = {}
     const idle = []
@@ -986,7 +1021,7 @@ if (process.env.WHATIF) {
     const byT = {}
     let first = null
     let lastD = null
-    for (let k = 1; k <= 20; k++) {
+    for (let k = 1; k <= NS; k++) {
       SEED = k
       PER.forEach(([, po], j) => {
         const P = { ...P0, ...po, order: 'random' }
@@ -996,6 +1031,8 @@ if (process.env.WHATIF) {
           // 月ごとの増減（%）
           const me = new Map()
           for (const h of hist) me.set(h.date.slice(0, 7), h.equity)
+          let pm = P.capital
+          for (const [m, e] of me) { (monAll[m] ||= []).push(Math.log(e / pm)); pm = e }
           let pe = P.capital
           const mr = [...me.values()].map(e => { const r = (e / pe - 1) * 100; pe = e; return r })
           const ms = [...mr].sort((x, y) => x - y)
@@ -1028,7 +1065,7 @@ if (process.env.WHATIF) {
       })
     }
     const tracks = Object.fromEntries(Object.entries(byT).map(([k, g]) => { const n = [...g.n].sort((x, y) => x - y)[Math.floor(g.n.length / 2)]; const w = [...g.win].sort((x, y) => x - y)[Math.floor(g.win.length / 2)]; return [k, { trades: n, win_rate_pct: n ? Math.round(w / n * 100) : 0 }] }))
-    out.push({ id: w.id, name: w.name, cfg: w.cfg, summary: { start: first, end: lastD, capital: P0.capital, equity: Math.round(md(eq)), return_pct: Math.round((md(eq) / P0.capital - 1) * 1000) / 10, cagr_pct: Math.round(md(per[0].c) * 10) / 10, max_drawdown_pct: Math.round(md(per[0].d) * 10) / 10, monthly: Object.fromEntries(['med', 'neg', 'worst', 'best', 'p10', 'p90'].map(k => [k + '_pct', Math.round(md(mon.map(m => m[k])) * 10) / 10])), periods: Object.fromEntries(PER.map(([pn], j) => [pn, { cagr_pct: Math.round(md(per[j].c) * 10) / 10, max_drawdown_pct: Math.round(md(per[j].d) * 10) / 10 }])), idle_cash_pct: Math.round(md(idle) * 10) / 10, used_day_pct: Math.round(md(used) * 10) / 10, yearly_pct: Object.fromEntries(Object.entries(yr).map(([y, a]) => [y, Math.round(md(a) * 10) / 10])), tracks } })
+    out.push({ id: w.id, name: w.name, cfg: w.cfg, ...(process.env.SEEDS ? { seeds: per.map(x => x.c), monthlyLog: Object.fromEntries(Object.entries(monAll).map(([m, a]) => [m, a.reduce((x, y) => x + y, 0) / a.length])) } : {}), summary: { start: first, end: lastD, capital: P0.capital, equity: Math.round(md(eq)), return_pct: Math.round((md(eq) / P0.capital - 1) * 1000) / 10, cagr_pct: Math.round(md(per[0].c) * 10) / 10, max_drawdown_pct: Math.round(md(per[0].d) * 10) / 10, monthly: Object.fromEntries(['med', 'neg', 'worst', 'best', 'p10', 'p90'].map(k => [k + '_pct', Math.round(md(mon.map(m => m[k])) * 10) / 10])), periods: Object.fromEntries(PER.map(([pn], j) => [pn, { cagr_pct: Math.round(md(per[j].c) * 10) / 10, max_drawdown_pct: Math.round(md(per[j].d) * 10) / 10 }])), idle_cash_pct: Math.round(md(idle) * 10) / 10, used_day_pct: Math.round(md(used) * 10) / 10, yearly_pct: Object.fromEntries(Object.entries(yr).map(([y, a]) => [y, Math.round(md(a) * 10) / 10])), tracks } })
   }
   console.log(JSON.stringify(out, null, 1))
   process.exit(0)
