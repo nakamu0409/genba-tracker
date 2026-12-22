@@ -1566,6 +1566,136 @@ export function isOrderTitle(t) {
   return /受注/.test(s) && !/(訂正|損失|取消)/.test(s)
 }
 
+/** 月次の売上などの定例の報告か（12/22 本人と決定・試し。受注・訂正・通期の修正・投資信託などは除く） */
+export function isMonthlySalesTitle(t) {
+  const s = String(t || '').normalize('NFKC')
+  return /(月次|月度|既存店|\d+月(分|の|期)?.{0,6}(売上|営業|業績|販売|概況|状況|速報))/.test(s) && !/(受注|訂正|決算短信|自己株式|優待|投資信託|投資法人|運用|中止|廃止|四半期|業績予想|配当|修正|差異|特別損失|在籍|在庫|残高)/.test(s)
+}
+const ymAdd = (ym, k) => { const [y, m] = ym.split('-').map(Number), n = y * 12 + m - 1 + k; return `${Math.floor(n / 12)}-${String(n % 12 + 1).padStart(2, '0')}` }
+/** 月次の報告が何月の分か（YYYY-MM）。題名に「11月度」のように書いてあればその月、無ければ発表の前の月 */
+export function monthlyReportMonth(title, date) {
+  const s = String(title || '').normalize('NFKC').replace(/\s/g, '').replace(/\d{1,2}月期/g, '')
+  const m = (/\d月[度分]/.test(s) ? [...s.matchAll(/(\d{1,2})月[度分]/g)] : [...s.matchAll(/(\d{1,2})月(?!決算)/g)]).map(x => +x[1]).filter(x => x >= 1 && x <= 12).pop()
+  const ym = String(date).slice(0, 7)
+  if (!m) return ymAdd(ym, -1)
+  return ymAdd(ym, -((+ym.slice(5) - m + 12) % 12))
+}
+/**
+ * 月次の PDF の表から、売上の前年比（%。100%基準なら100を引く）を月ごとに読む（既存店の売上を優先、無ければ全店・全社）。research/swing/study_monthly_sales.mjs の読み方の本番版
+ * rep＝報告の月。表の月は rep 以前のいちばん近い月とみる。返り値 { res: { 'YYYY-MM': % }, lab }。読めなければ null
+ */
+export function parseMonthlySalesTable(text, rep, title = '') {
+  const L = String(text || '').replace(/[０-９．％＋－（）]/g, c => String.fromCharCode(c.charCodeAt(0) - 0xfee0)).replace(/[−‐―▲△]/g, c => (/[▲△]/.test(c) ? '△' : '-')).replace(/Ｑ/g, 'Q').replace(/(\d) (?=月)/g, ' $1').split('\n')
+  const rows = []
+  let head = null, headAt = -99, ctx = ''
+  L.forEach((l, i) => {
+    const hs = [...l.replace(/(\d{1,2}月)まで/g, '累計　').matchAll(/(?<![\d,.])(?:\d{2,4}年)?(\d{1,2})月(?:度|分)?|[1-4]Q累計|[1-4]Q|第?\s?[1-4１-４]\s?Q|第[一二三四1-4]四?半?期?|上期|下期|上半期|下半期|通期|累計|年間|合計|年計|年度計|小計|Total/g)]
+    const ms = hs.filter(m => m[1] && +m[1] >= 1 && +m[1] <= 12)
+    if (ms.length >= 5 && !/[。、]/.test(l)) { head = hs.map(m => ({ x: m.index + m[0].length / 2, m: m[1] ? +m[1] : null })); headAt = i; return }
+    const lz = l.replace(/[\s\u3000]/g, '')
+    if (/売上|営業収益|販売高|客数|客単価|店舗数|稼働|会員|仕入/.test(lz) && !/既存店?売上|全店売上/.test(lz)) ctx = lz.slice(0, 40)
+    if (!head || i - headAt > 45) return
+    const lab = l.match(/^[^\d△+\-]*(?:※?\d\s)?/)[0]
+    const ns = [...l.matchAll(/([△+\-]?)\s?(\d{1,3}(?:\.\d{1,2})?)\s?(%?)(?![\d,月年日])/g)].filter(m => m.index >= Math.min(lab.length, head[0].x - 12) && !/[\d,.]/.test(l[m.index - 1] || ''))
+    if (!ns.length) return
+    const v = ns.map(m => ({ x: m.index + m[0].length / 2, v: (/[△-]/.test(m[1]) ? -1 : 1) * +m[2], s: !!m[1], dot: /\./.test(m[2]) || m[3] }))
+    if (v.filter(q => q.dot).length < v.length * 0.7) return
+    const got = {}, mon = head.filter(q => q.m)
+    if (v.length === head.length) v.forEach((q, j) => { if (head[j].m) got[head[j].m] = q.v })
+    else if (v.length === mon.length) v.forEach((q, j) => { got[mon[j].m] = q.v })
+    else for (const q of v) { const b = head.reduce((x, z) => (Math.abs(z.x - q.x) < Math.abs(x.x - q.x) ? z : x)); if (b.m && Math.abs(b.x - q.x) < 6 && !(b.m in got)) got[b.m] = q.v }
+    if (!Object.keys(got).length) return
+    const lb = lab.replace(/[\s\u3000]/g, '')
+    const bare = /^[(（]?(全店|既存店?|全社|合計|全店合計|既存店合計)/.test(lb) && (/売上|営業収益/.test(ctx) || (!/客|店舗数|稼働|会員|仕入/.test(ctx) && /売上/.test(title)))
+    const isSales = bare || /売上|営業収益|Sales|Revenue/.test(lb) || (/前年|昨対|対前|前期比|増減率|^[%(（]*$/.test(lb) && /売上|営業収益/.test(ctx))
+    const same = /既存/.test(lb) || (/既存/.test(ctx) && /前年|昨対|前期比/.test(lb))
+    if (!isSales || /客単価|客数|店舗数|構成|単価|件数|原価|計画|予算|目標/.test(lb)) return
+    const vs = Object.values(got).map(Math.abs).sort((x, y) => x - y)
+    const idx = vs[Math.floor(vs.length / 2)] > 60 && !v.some(q => q.s)
+    const out = {}
+    for (const [m, x] of Object.entries(got)) out[m] = round(idx ? x - 100 : x, 1)
+    if (Object.values(out).some(x => Math.abs(x) > 300)) return
+    rows.push({ score: (same ? 2 : 0) + (/全店|全社|合計|計/.test(lab) ? 1 : 0), out, head: headAt, lab: lab.trim().slice(0, 24) })
+  })
+  if (!rows.length) return null
+  const best = Math.max(...rows.map(r => r.score)), lab = rows.find(r => r.score === best).lab, pick = {}, used = new Set()
+  for (const r of rows) if (r.score === best && !used.has(r.head) && r.lab === lab) { used.add(r.head); for (const [m, x] of Object.entries(r.out)) if (!(m in pick)) pick[m] = x }
+  const res = {}
+  for (const [m, x] of Object.entries(pick)) res[ymAdd(rep, -((+rep.slice(5) - m + 12) % 12))] = x
+  return { res, lab }
+}
+export const MSALES_TRIAL = { min: 5, minTurn: 1e8, sizeMult: 0.5, from: '2026-12-22' }
+/** その月の前年比が、前の3か月の平均より何ポイント強いか。月がそろわなければ null */
+export function monthlySalesChange(ys, rep) {
+  const pv = [1, 2, 3].map(k => ys?.[ymAdd(rep, -k)])
+  if (!ok(ys?.[rep]) || pv.some(v => !ok(v))) return null
+  return { yoy: ys[rep], prev3: round((pv[0] + pv[1] + pv[2]) / 3, 1), change: round(ys[rep] - (pv[0] + pv[1] + pv[2]) / 3, 1) }
+}
+const pdfText = url => { const p = spawnSync('bash', ['-c', 'curl -sSL --fail --max-time 30 "$1" | pdftotext -layout -l 2 - - 2>/dev/null', '_', url], { encoding: 'utf-8', maxBuffer: 16 * 1024 * 1024 }); return p.status === 0 ? p.stdout : null }
+/** IR BANK にある、rep より前の3か月の月次の報告（新しい順。月ごとに1つ） */
+export async function prevMonthlyReports(code, rep, date) {
+  const h = await fetchText(`https://irbank.net/${code}/ir`)
+  const past = [...h.matchAll(/title="[^"|]*\| ([^"]*?)（(\d{4})\/(\d{2})\/(\d{2}) (\d{2}:\d{2})提出）" href="\/[0-9A-Z]+\/(\d+)"/g)].map(m => ({ title: m[1].replace(/&amp;/g, '&'), date: `${m[2]}-${m[3]}-${m[4]}`, id: m[6] })).filter(x => isMonthlySalesTitle(x.title) && x.date < date)
+  const out = [], seen = new Set()
+  for (const x of past.sort((p, q) => q.date.localeCompare(p.date))) {
+    const month = monthlyReportMonth(x.title, x.date)
+    if (seen.has(month) || month >= rep || month < ymAdd(rep, -3)) continue
+    seen.add(month)
+    out.push({ month, title: x.title, pdf: `https://f.irbank.net/pdf/${x.date.replace(/-/g, '')}/${x.id}.pdf` })
+  }
+  return out
+}
+/** 月次の報告1件を読む。表に前の3か月が無ければ、前の月の報告で補う（同じ行＝lab が同じものだけ）。確かに読めなければ error と prev（前の月の PDF）を返し、人か AI が読む */
+export async function readMonthlySales(row, date) {
+  const rep = monthlyReportMonth(row.title, date)
+  const t = pdfText(row.pdf)
+  const p = t ? parseMonthlySalesTable(t, rep, String(row.title).normalize('NFKC')) : null
+  const good = p && ok(p.res[rep]) && /[^\s%(（)）]/.test(p.lab) // 行の名前が無い表は、全店か既存店か分からないので読めた扱いにしない
+  const c0 = good ? monthlySalesChange(p.res, rep) : null
+  if (c0) return { rep, lab: p.lab, ...c0 }
+  let prev = []
+  try { prev = await prevMonthlyReports(row.code, rep, date) } catch { /* 取れなければ空 */ }
+  if (good) {
+    const ys = { ...p.res }
+    for (const x of prev) {
+      if (ok(ys[x.month])) continue
+      const q = parseMonthlySalesTable(pdfText(x.pdf), x.month, x.title.normalize('NFKC'))
+      if (q && q.lab === p.lab) for (const [k, v] of Object.entries(q.res)) if (!(k in ys)) ys[k] = v
+    }
+    const c = monthlySalesChange(ys, rep)
+    if (c) return { rep, lab: p.lab, ...c }
+  }
+  return { rep, prev, error: good ? '前の3か月の前年比がそろわず' : t ? '表の形を読めず' : 'PDF を取れず' }
+}
+/**
+ * 月次の売上が急に強くなった会社の候補（12/22 本人と決定・試し：金額半分）。m＝{ yoy, prev3, change }。
+ * 前年比が前の3か月の平均より +5pt 以上・20日平均の売買代金1億円以上なら、翌朝の寄指（終値×1.02）で買い、同じ日の引成で売る。PTS では買わない（検証していない）
+ */
+export function monthlySalesEvent(r, m) {
+  const why = !m || !ok(m.change) ? '月次の前年比を読めず' : m.change < MSALES_TRIAL.min ? '前の3か月より5ポイント以上は強くない' : !(Number(r.turnover_avg) >= MSALES_TRIAL.minTurn) ? '売買代金1億円未満' : r.offering ? eventExtraSkip(r) : null
+  const s = x => `${x >= 0 ? '+' : ''}${x}`
+  const out = { ...r, kind: 'msales', ...(m || {}), skip: !!why, badge: '月次（試し）', size_mult: MSALES_TRIAL.sizeMult, expect_pct: 0.4, limit: ok(r.close) ? tickFloor(r.close * 1.02) : null, sell: '同じ日の大引けで売り（引成は11:30より後に出す）' }
+  out.why = [...(m && ok(m.change) ? [`月次の売上（${m.rep || ''}${m.lab ? '・' + m.lab.replace(/\s+/g, ' ') : ''}）前年比 ${s(m.yoy)}%。前の3か月の平均 ${s(m.prev3)}% より ${s(m.change)}ポイント（12/22〜 試し・金額半分）`] : []), ...(why ? [why] : [])]
+  if (!why) Object.assign(out, { grade: 'C', grade_how: '朝の寄指だけ（PTS では買わない）', grade_marks: [], grade_worries: ['試し：PTS での買いは検証していない'] })
+  return out
+}
+/** 読めなかった月次を、AI が PDF から読んだ数字で直す。bb＝--buyback の出力、reads＝[{ code, yoy, prev: [1か月前, 2か月前, 3か月前], lab }]（前年比の%。102.8% なら 2.8）。すでに読めた行も reads があれば上書き */
+export function mergeMonthlyReads(bb, reads = []) {
+  const by = new Map(reads.map(x => [String(x.code), x]))
+  const pool = [...(bb.msales_unread || []), ...(bb.msales_read || []), ...(bb.rows || []).filter(r => r.kind === 'msales')]
+  const rows = (bb.rows || []).filter(r => !(r.kind === 'msales' && by.has(String(r.code)))), errors = [], read = (bb.msales_read || []).filter(r => !by.has(String(r.code)))
+  for (const [code, x] of by) {
+    const r = pool.find(q => String(q.code) === code), v = [x.yoy, ...(x.prev || [])]
+    if (!r) { errors.push(`${code}：今日の月次の一覧に無い`); continue }
+    if (v.length !== 4 || v.some(q => !ok(q) || Math.abs(q) > 300)) { errors.push(`${code}：数字がそろわない`); continue }
+    if (rows.some(q => q.code === code)) continue
+    const prev3 = round((v[1] + v[2] + v[3]) / 3, 1), e = monthlySalesEvent(r, { rep: r.rep, lab: x.lab || r.lab, yoy: x.yoy, prev3, change: round(x.yoy - (v[1] + v[2] + v[3]) / 3, 1), read_by: 'ai' })
+    if (e.skip) read.push(e); else rows.push(e)
+  }
+  rows.sort((a, b) => (a.skip - b.skip) || ((a.kind === 'msales') - (b.kind === 'msales')))
+  return { ...bb, rows, msales_read: read, msales_unread: (bb.msales_unread || []).filter(r => !by.has(String(r.code)) || errors.some(e => e.startsWith(r.code))), msales_errors: errors }
+}
+
 /** 株式の売出し・募集の開示か（12/1）。訂正・結果・中止・価格の決定は除く */
 export function isOfferingTitle(t = '') {
   return /売出し|売出に関する|株式売出|募集/.test(t) && !/(訂正|結果|中止|価格等の決定|価格の決定|条件決定|新株予約権|立会外分売)/.test(t)
@@ -3737,7 +3867,7 @@ export function expectCheck(nextday, cands) {
 }
 
 /** 12/15 本人と決定（evDipFirst）：発表までの5日で −5% 以下だった企業の行動は先に買う */
-export const isDipFirst = r => ok(r?.r5) && r.r5 <= -5 ? 1 : 0
+export const isDipFirst = r => r?.kind !== 'msales' && ok(r?.r5) && r.r5 <= -5 ? 1 : 0
 
 /** 12/18 本人と決定（試し・evMarginFirst）：買い残が4週で −10% 以下に減っている自社株買いは、下げた株の次に先に買う
  *  （study_ev_margin：後半 +0.83／直近 +1.70%・勝ち65%。口座全体 後半 94.7→100.3・直近 160.5→173.8%。前半は信用残が無く確かめられない） */
@@ -3789,7 +3919,7 @@ export function orderPlan({ cash: cn, settings = {}, trades = [], events = [], s
   // 11/30 本人と試す（12/15 に見直す）：小さめの会社の大きい自社株買いは、寄指の上限を settings.bbLimitHot（例 1.08）倍に（10年の口座全体で3つの期間とも良い。偶然でも出る範囲）
   const hotL = Number(settings.bbLimitHot) || 0
   // 12/15 本人と決定（evDipFirst）：発表までの5日で −5% 以下の株を先に（ほかの順はそのまま＝安定ソート）。12/18〜 試し：その次に買い残が4週で −10% 以下の自社株買い（settings.evMarginFirst が false なら止める）
-  const evRows = [...(events || [])].sort((a, b) => (isDipFirst(b) - isDipFirst(a)) || (settings.evMarginFirst === false ? 0 : isMarginFirst(b) - isMarginFirst(a))).filter(r => !r.skip && !held.has(String(r.code)) && !/訂正/.test(r.title || '')).map(r => hotL && r.kind === 'buyback' && r.small_hot && ok(r.close) ? { ...r, limit: tickFloor(r.close * hotL), limit_note: `小さめの会社の大きい自社株買いは終値×${hotL}（12/15 まで試し）` } : r)
+  const evRows = [...(events || [])].sort((a, b) => (isDipFirst(b) - isDipFirst(a)) || (settings.evMarginFirst === false ? 0 : isMarginFirst(b) - isMarginFirst(a))).filter(r => !r.skip && !held.has(String(r.code)) && !/訂正/.test(r.title || '') && !(r.kind === 'msales' && settings.msalesTrial === false)).map(r => hotL && r.kind === 'buyback' && r.small_hot && ok(r.close) ? { ...r, limit: tickFloor(r.close * hotL), limit_note: `小さめの会社の大きい自社株買いは終値×${hotL}（12/15 まで試し）` } : r)
   for (const r of evRows) if (r.close_date && r.close_date !== today) stale.push(`企業の行動 ${r.name}（${r.code}）の終値が ${r.close_date} の分（今日の分でない）。寄指の値段は今日の終値で出し直す（自社株買い×1.03、ほかは×1.02）`)
   const evCap = r => Math.min(posCap, ok(r.turnover_avg) ? r.turnover_avg * 0.015 : posCap)
   // 自社株買いの現金が足りなければ、含み益の小さいスイングを今夜のPTSで売る（3a'）
@@ -5313,6 +5443,12 @@ async function main() {
     console.log(JSON.stringify(await intradayResult(JSON.parse(readFileSync(file, 'utf-8')), prev), null, 2))
     return
   }
+  if (args.includes('--msales-merge')) {
+    // --msales-merge <--buyback の出力> <AI が読んだ数字の JSON>：読めなかった月次を足した --buyback の出力を出す（12/22〜 試し）
+    const i = args.indexOf('--msales-merge')
+    console.log(JSON.stringify(mergeMonthlyReads(JSON.parse(readFileSync(args[i + 1], 'utf-8')), JSON.parse(readFileSync(args[i + 2], 'utf-8'))), null, 2))
+    return
+  }
   if (args.includes('--buyback')) {
     // 自社株買い：その日の15:00以降の発表（決算と別の日）を、翌朝の寄指（終値×1.02 以下）の注文の形で出す
     const i = args.indexOf('--buyback')
@@ -5336,6 +5472,13 @@ async function main() {
         rows.push({ code: x.code, name: String(x.title).split('、')[0] || x.code, time: tm, title: x.title, kind: 'revup', revise_pct: pct, pdf: null, ...(offerSet.has(x.code) ? { offering: true } : {}) })
       }
     } catch { /* 株探の決算速報が取れなくても続ける */ }
+    // 12/22〜 試し：月次の売上（時刻を問わない。いつもの銘柄だけ・決算と別の日・ほかの企業の行動が無い会社）。値段を付けてから読む
+    const msSrc = []
+    if (uniSet) {
+      const ks = new Set((td.rows || []).filter(x => /決算短信|決算発表|四半期決算/.test(x.title)).map(x => x.code)), off = new Set((td.rows || []).filter(x => isOfferingTitle(x.title)).map(x => x.code))
+      for (const x of td.rows || []) if (x.pdf && isMonthlySalesTitle(x.title) && uniSet.has(x.code) && !ks.has(x.code) && !msSrc.some(q => q.code === x.code) && !rows.some(q => q.code === x.code)) msSrc.push({ code: x.code, name: x.name, time: x.time, title: x.title, kind: 'msales', pdf: x.pdf, ...(off.has(x.code) ? { offering: true } : {}) })
+      rows.push(...msSrc)
+    }
     // 優待の廃止は記録だけ（skip。注文票には出さない）。同じ銘柄が企業の行動にもあれば足さない
     for (const y of pickYutaiEnd(td.rows, uni)) if (!rows.some(x => x.code === y.code)) rows.push(y)
     // 12/4〜 決算と同じ日の自社株買い・増配は参考の候補（skip）。決算の見出し（株探）を添える
@@ -5436,6 +5579,9 @@ async function main() {
         r.why = ['優待の廃止（記録だけ。本番では買わない）']
         r.expect_pct = null
         r.sell = '同じ日の引成（記録だけ）'
+      } else if (r.kind === 'msales') {
+        const m = Number(r.turnover_avg) >= MSALES_TRIAL.minTurn ? await readMonthlySales(r, td.date) : { rep: null }
+        Object.assign(r, m.error ? { ...m, ms_unread: true, skip: true } : monthlySalesEvent(r, m))
       } else if (r.kind === 'revup') {
         r.skip = false
         r.expect_pct = 0.6
@@ -5482,6 +5628,10 @@ async function main() {
         r.sell = '5営業日後の引成'
       }
     }
+    const msDone = rows.filter(r => r.kind === 'msales' && (r.ms_unread || r.skip))
+    rows = rows.filter(r => !msDone.includes(r))
+    const slim = r => ({ code: r.code, name: r.name, time: r.time, title: r.title, kind: r.kind, pdf: r.pdf, close: r.close, close_date: r.close_date, turnover_avg: r.turnover_avg, dev25: r.dev25, ...(r.offering ? { offering: true } : {}), rep: r.rep ?? null, ...(r.ms_unread ? { error: r.error, prev: r.prev || [] } : { lab: r.lab, yoy: r.yoy, prev3: r.prev3, change: r.change, why: r.why }) })
+    const msales_unread = msDone.filter(r => r.ms_unread).map(slim), msales_read = msDone.filter(r => !r.ms_unread).map(slim)
     // 小さい会社まで（11/24 本人と決定）：universe に無い会社は、自社株買い・増配で20日平均の売買代金が smallMin 以上のものだけ残す
     rows = rows.filter(r => keepEventRow(r, !uniSet || uniSet.has(r.code), smallMin))
     // 11/28〜：発表の夜の PTS の値段を記録する（自社株買いを PTS で買う形を本番の数字で確かめるため。昔の PTS の値段は取れないので、ここからためる）
@@ -5496,7 +5646,7 @@ async function main() {
     if (!uniSet) for (const r of rows) if (['buyback', 'divup', 'revup'].includes(r.kind) && Number(r.turnover_avg) < 5e7) { r.out_of_rule = true; r.why = [...(r.why || []), `決まりの外：20日平均の売買代金 約${Math.round(Number(r.turnover_avg) / 1e4)}万円（5,000万円未満。--universe ありなら出ない）`] }
     // 12/1 本人と決定（12/2 直した）：同じ日の株式の売出しは見送る
     for (const r of rows) { const why = eventExtraSkip(r); if (why) { r.skip = true; r.small_hot = false; r.purpose_add = false; r.why = [...(r.why || []), why] } }
-    for (const r of rows) if (!r.skip) Object.assign(r, eventGrade(r))
+    for (const r of rows) if (!r.skip && r.kind !== 'msales') Object.assign(r, eventGrade(r))
     // 12/9 本人の希望：決算が良い日の増配（試し）には特別な印「★決算増配」を付ける（見出しの頭と grade_how の頭に出る）
     for (const r of rows) if (r.kday_trial && !r.skip) { r.badge = '★決算増配'; r.grade_how = `${r.badge}｜${r.kessan_need_look ? '短信を読めず：中身を見てから。' : ''}${r.grade_how}（上限は終値×1.10、金額はいつもの半分。寄りが終値×1.05 以上なら逆指値で残り半分＝満額。12/18〜 試し）｜決算：${r.kessan_summary || '—'}` }
     // 12/15 本人と決定（evDipFirst）：発表までの5日で −5% 以下の株を一番先に（10年の口座全体で前半・後半・直近とも良い 69.2／91.2／128.2 → 71.4／94.5／133.7%）
@@ -5507,8 +5657,8 @@ async function main() {
       try { const mg = parseKabutanMargin(await fetchText(`https://kabutan.jp/stock/?code=${encodeURIComponent(r.code)}`)); r.buy_chg4 = mg.buy_chg4; r.margin_weeks = mg.weeks } catch { r.buy_chg4 = null }
       if (isMarginFirst(r)) r.why = [...(r.why || []), `信用の買い残が4週で ${r.buy_chg4}%（減っている自社株買いを先に買う。12/18〜 試し）`]
     }
-    rows.sort((a, b) => (a.skip - b.skip) || (isDipFirst(b) - isDipFirst(a)) || (isMarginFirst(b) - isMarginFirst(a)) || (!!a.kday_trial - !!b.kday_trial) || (!!b.small_hot - !!a.small_hot) || (b.skip ? -1 : b.expect_pct) - (a.skip ? -1 : a.expect_pct))
-    console.log(JSON.stringify({ date: td.date, total_disclosures: td.total, error: td.error || null, rule: '翌営業日に寄指（limit 以下なら寄りで買う。limit は自社株買い＝終値×1.04（11/27〜。小さめの会社の大きい自社株買い＝small_hot は×1.08）、増配・株式分割・受注＝終値×1.02）。order＝受注（11/25〜。同じ日の引成。いつもの銘柄だけ）。kind: buyback＝自社株買い（同じ日の引成で売る。良い条件＋取得の割合2%以上で2つ以上だけ買い、ほかは skip）、divup＝増配（同じ日の引成）、split＝株式分割（5営業日後の引成）、yutai_end＝株主優待の廃止（記録だけ。skip。11/21〜）。決算と同じ日の発表・立会外の取得は除く。expect_pct＝10年の検証での1回の平均（全体比の%）。small_hot（取得の割合2%以上・20日平均の売買代金3億円未満の自社株買い）を一番上に、あとは expect_pct の大きい順', rows }, null, 2))
+    rows.sort((a, b) => (a.skip - b.skip) || (isDipFirst(b) - isDipFirst(a)) || (isMarginFirst(b) - isMarginFirst(a)) || (!!a.kday_trial - !!b.kday_trial) || ((a.kind === 'msales') - (b.kind === 'msales')) || (!!b.small_hot - !!a.small_hot) || (b.skip ? -1 : b.expect_pct) - (a.skip ? -1 : a.expect_pct))
+    console.log(JSON.stringify({ date: td.date, total_disclosures: td.total, msales_unread, msales_read, error: td.error || null, rule: '翌営業日に寄指（limit 以下なら寄りで買う。limit は自社株買い＝終値×1.04（11/27〜。小さめの会社の大きい自社株買い＝small_hot は×1.08）、増配・株式分割・受注＝終値×1.02）。order＝受注（11/25〜。同じ日の引成。いつもの銘柄だけ）。kind: buyback＝自社株買い（同じ日の引成で売る。良い条件＋取得の割合2%以上で2つ以上だけ買い、ほかは skip）、divup＝増配（同じ日の引成）、split＝株式分割（5営業日後の引成）、yutai_end＝株主優待の廃止（記録だけ。skip。11/21〜）。決算と同じ日の発表・立会外の取得は除く。expect_pct＝10年の検証での1回の平均（全体比の%）。small_hot（取得の割合2%以上・20日平均の売買代金3億円未満の自社株買い）を一番上に、あとは expect_pct の大きい順', rows }, null, 2))
     return
   }
   if (args.includes('--scan-now')) {

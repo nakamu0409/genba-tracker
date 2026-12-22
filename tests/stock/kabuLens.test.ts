@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 // @ts-expect-error 型定義のない .mjs スクリプト
-import { parseMonthlyOrderPdf, eventGrade as eventGrade2, kdayContent, paperIndex, pickKdayEvents, kdayExpect, revupPct, isOfferingTitle, eventExtraSkip, parseRakutenIpo, buybackPurpose, goingConcernFromText, latestTanshinPdf, parseGoingConcern, isOrderTitle, parseOrderPdf, orderSizeNote, isMonthlyOrderTitle, parseBunbaiPage, expectCheck, orderPlan, isDipFirst, isMarginFirst, parseKabutanMargin, swingEntryVariants, eventExitVariants, liveStudyDay, mergeLiveStudy, below200, parseBuybackPdf, drawdownStop, nikkeiFutBrief, pickYutaiEnd, isPreHoliday, nextTradingDate, crashSignal, worldBrief, parseTanshin, cashNow, healthCheck, prevTradingDate, taxSince, surgePullback, archiveMerge, lowExit, marksOutcomes, mergeMarks, nextDayOutcome, mergeNextDay, parseKabutanFinance, splitFiveMin, paperNew, paperStep, pickSwingToSell, keepEventRow, paperSummary, paperInputOf, paperInputFromFive, paperReplay, isBuybackTitle, tickFloor, tickCeil, pickBuybacks, buybackScore, pickEvents, isDividendUpTitle, isSplitTitle, earningsMomentum, intradayWideDay, mergeIntradayWide, intradayReplay, intradayView, intradayContext, intradayOutcome, mergeIntradayStats, parseDilution, summarizeDilution, afternoonResult, returnCorrelation, candidateRow, signalsReport, consideredOutcome, mergeConsideredStats, summarizeConsideredStats, estimateNextEarnings, parseIrbankHistory, parseMatsuiRanking, parseTdnetList, tagTdnet, kessanOutcome, mergeKessanStats, summarizeKessanStats, classifyKessan, parseKabutanKessanList, businessDaysBetween, parseKabutanEarningsDate, preTradeCheck, analyze, atr, backtest, chaseFeatures, chaseRisk, dipRisk, mergeMoverStats, parseKabutanNews, summarizeMoverStats, ema, evaluateSignal, isTseCode, parseKabutanMovers, parseKabutanRanking, parseKabutanStock, parseYahoo, parseYahooNow, percentRank, rma, rsi, sma, summarize, tradeCard } from '../../.claude/scripts/kabu-lens.mjs'
+import { parseMonthlyOrderPdf, eventGrade as eventGrade2, kdayContent, paperIndex, pickKdayEvents, kdayExpect, revupPct, isOfferingTitle, eventExtraSkip, parseRakutenIpo, buybackPurpose, goingConcernFromText, latestTanshinPdf, parseGoingConcern, isOrderTitle, parseOrderPdf, orderSizeNote, isMonthlyOrderTitle, parseBunbaiPage, expectCheck, orderPlan, isDipFirst, isMarginFirst, parseKabutanMargin, swingEntryVariants, eventExitVariants, liveStudyDay, mergeLiveStudy, below200, parseBuybackPdf, drawdownStop, nikkeiFutBrief, pickYutaiEnd, isPreHoliday, nextTradingDate, crashSignal, worldBrief, parseTanshin, cashNow, healthCheck, prevTradingDate, taxSince, surgePullback, archiveMerge, lowExit, marksOutcomes, mergeMarks, nextDayOutcome, mergeNextDay, parseKabutanFinance, splitFiveMin, paperNew, paperStep, pickSwingToSell, keepEventRow, paperSummary, paperInputOf, paperInputFromFive, paperReplay, isBuybackTitle, tickFloor, tickCeil, pickBuybacks, buybackScore, pickEvents, isDividendUpTitle, isSplitTitle, earningsMomentum, intradayWideDay, mergeIntradayWide, intradayReplay, intradayView, intradayContext, intradayOutcome, mergeIntradayStats, parseDilution, summarizeDilution, afternoonResult, returnCorrelation, candidateRow, signalsReport, consideredOutcome, mergeConsideredStats, summarizeConsideredStats, estimateNextEarnings, parseIrbankHistory, parseMatsuiRanking, parseTdnetList, tagTdnet, kessanOutcome, mergeKessanStats, summarizeKessanStats, classifyKessan, parseKabutanKessanList, businessDaysBetween, parseKabutanEarningsDate, preTradeCheck, analyze, atr, backtest, chaseFeatures, chaseRisk, dipRisk, mergeMoverStats, parseKabutanNews, summarizeMoverStats, ema, evaluateSignal, isTseCode, parseKabutanMovers, parseKabutanRanking, parseKabutanStock, parseYahoo, parseYahooNow, percentRank, rma, rsi, sma, summarize, tradeCard, isMonthlySalesTitle, monthlyReportMonth, parseMonthlySalesTable, monthlySalesChange, monthlySalesEvent, mergeMonthlyReads } from '../../.claude/scripts/kabu-lens.mjs'
 
 type Bar = { date: string, o: number, h: number, l: number, c: number, v: number }
 
@@ -2129,5 +2129,46 @@ describe('tradeCard（売買の通知表）', () => {
   it('スイングは損切り・目標・期限で売れたかだけを見る', () => {
     const c = tradeCard({ ...base, style: 'swing', rule: 'yes', date: '2026-12-08', exitDate: '2026-12-10', entry: 100, exit: 98, stop: 90, target: 130 }, bars)
     expect(c).toMatchObject({ sell: 'ng', plan: null })
+  })
+})
+
+describe('月次の売上（12/22〜 試し）', () => {
+  const pdf = ['【売上高前年比】              （単位：％）', '            ９月    10月    11月    12月    １月    ２月   累計', '全店売上高   104.0  103.0  102.0  112.0                105.3', '既存店売上高 102.0  101.0  100.0  108.5                102.9', '既存店客数   99.0   98.0   97.0   101.0                98.8'].join('\n')
+  it('題名と報告の月', () => {
+    expect(isMonthlySalesTitle('2027年2月期 12月度 月次売上高のお知らせ')).toBe(true)
+    expect(isMonthlySalesTitle('2026年11月度 受注速報')).toBe(false)
+    expect(isMonthlySalesTitle('2026年12月期通期業績予想の修正に関するお知らせ')).toBe(false)
+    expect(monthlyReportMonth('2027年２月期売上高前年比速報（12月度）', '2026-12-21')).toBe('2026-12')
+    expect(monthlyReportMonth('2026年12月度 月次売上高', '2027-01-08')).toBe('2026-12')
+    expect(monthlyReportMonth('月次売上高前年比に関するお知らせ', '2027-01-05')).toBe('2026-12')
+    expect(monthlyReportMonth('2026年11月度月次売上概況（速報）〔2027年3月決算期〕', '2026-12-02')).toBe('2026-11')
+  })
+  it('既存店を優先し、前の3か月との差を出す', () => {
+    const p = parseMonthlySalesTable(pdf, '2026-12')
+    expect(p.res).toMatchObject({ '2026-09': 2, '2026-10': 1, '2026-11': 0, '2026-12': 8.5 })
+    expect(monthlySalesChange(p.res, '2026-12')).toEqual({ yoy: 8.5, prev3: 1, change: 7.5 })
+    expect(monthlySalesChange({ '2026-12': 8 }, '2026-12')).toBeNull()
+  })
+  const base = { code: '9999', name: 'テスト', title: '12月度 月次売上高', close: 1000, turnover_avg: 3e8, rep: '2026-12' }
+  it('+5ポイント以上・売買代金1億円以上だけ候補。金額は半分・寄指は×1.02・印は C', () => {
+    expect(monthlySalesEvent(base, { yoy: 8, prev3: 3, change: 5 })).toMatchObject({ kind: 'msales', skip: false, limit: 1020, size_mult: 0.5, grade: 'C' })
+    expect(monthlySalesEvent(base, { yoy: 8, prev3: 3.1, change: 4.9 }).skip).toBe(true)
+    expect(monthlySalesEvent({ ...base, turnover_avg: 9e7 }, { yoy: 8, prev3: 0, change: 8 }).skip).toBe(true)
+    expect(monthlySalesEvent(base, null).skip).toBe(true)
+  })
+  it('AI が読んだ数字を足す。数字がそろわなければ足さない', () => {
+    const bb = { rows: [{ code: '1', kind: 'divup', skip: false }], msales_unread: [base, { ...base, code: '8888' }], msales_read: [] }
+    const m = mergeMonthlyReads(bb, [{ code: '9999', yoy: 10, prev: [1, 2, 3], lab: '既存店' }, { code: '8888', yoy: 10, prev: [1, null, 3] }])
+    expect(m.rows.map((r: any) => r.code)).toEqual(['1', '9999'])
+    expect(m.rows[1]).toMatchObject({ change: 8, prev3: 2, skip: false })
+    expect(m.msales_unread.map((r: any) => r.code)).toEqual(['8888'])
+    expect(m.msales_errors.length).toBe(1)
+  })
+  it('注文票：半分の金額で、設定で止められる', () => {
+    const e = { ...monthlySalesEvent({ ...base, close_date: '2026-12-22' }, { yoy: 8, prev3: 0, change: 8 }) }
+    const cash = { cash: 900000, risk_room: 14000, risk_one: 4700, pos_cap: 580000, positions_risk: [] }
+    const a = orderPlan({ cash, settings: {}, trades: [], events: [e], scan: { date: '2026-12-22', rows: [] }, today: '2026-12-22' } as any)
+    expect(a.events[0]).toMatchObject({ code: '9999', qty: 200, limit: 1020 })
+    expect(orderPlan({ cash, settings: { msalesTrial: false }, trades: [], events: [e], scan: { date: '2026-12-22', rows: [] }, today: '2026-12-22' } as any).events.length).toBe(0)
   })
 })
