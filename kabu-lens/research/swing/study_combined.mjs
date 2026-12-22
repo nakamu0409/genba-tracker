@@ -97,6 +97,14 @@ if (process.env.REVUP) {
     }
   }
 }
+// MSALES=<study_monthly_sales.mjs の OUT で書いた JSON>（12/22）：月次の売上が急に強くなった会社を企業の行動（kind: 'msales'、寄指×1.02、その日の引けで売る）として足す。使うかは cfg.msales（true）
+if (process.env.MSALES) {
+  const have = new Set(D.events.map(e => e.code + '|' + e.date))
+  for (const x of JSON.parse(readFileSync(process.env.MSALES, 'utf-8'))) {
+    const st = stocks[x.code], i = st ? st.bars.findIndex(b => b.date === x.date) : -1; if (i < 0 || have.has(x.code + '|' + x.date)) continue
+    D.events.push({ code: x.code, i, date: x.date, time: '15:30', kind: 'msales', close: st.bars[i].c, limit: st.bars[i].c * 1.02, score: null })
+  }
+}
 // evAmSell（12/18 本人の問い：ノリタケ。自社株買い・増配を前場の引け 11:30 で売る）：'all'＝いつも／'dip'＝11:30 に始値から evAmDip%（既定 −2）以下なら。
 //   60分足（../day/hour.json、2023-11-20〜）がある日だけ。無い日は今までどおり大引け
 let HOUR = null
@@ -305,7 +313,7 @@ const DIVT = {}
 for (const f of ['../irevents.json', '../irevents2.json']) { try { for (const [c, l] of Object.entries(JSON.parse(readFileSync(new URL(f, import.meta.url), 'utf-8')))) for (const r of l || []) DIVT[`${c}|${r.date}`] = (DIVT[`${c}|${r.date}`] || '') + ' ' + r.title } catch {} }
 const bbPurposeOk = e => { const pu = BBP[`${e.code}|${e.date}`]; return (pu === 'return' || pu === 'ma') && (e.score ?? 0) >= 1 }
 // order（受注。ORDERS=1 のときだけ読まれる。11/25 試算）は増配の次。cfg.orders が無ければ外す
-const evRank = e => (e.kind === 'split' ? 0 : e.kind === 'buyback' && e.score >= 2 ? 1 : e.kind === 'divup' ? 2 : e.kind === 'order' ? 2.5 : e.kind === 'revup' ? 2.7 : e.kind === 'buyback' && e.score === 1 ? 3 : 9)
+const evRank = e => (e.kind === 'split' ? 0 : e.kind === 'buyback' && e.score >= 2 ? 1 : e.kind === 'divup' ? 2 : e.kind === 'order' ? 2.5 : e.kind === 'revup' ? 2.7 : e.kind === 'msales' ? 2.8 : e.kind === 'buyback' && e.score === 1 ? 3 : 9)
 // 米国の下げ相場
 const gs = JSON.parse(readFileSync(new URL('../world/GSPC.json', import.meta.url), 'utf-8')).chart.result[0]
 const spx = gs.timestamp.map((t, i) => ({ date: new Date((t - 5 * 3600) * 1000).toISOString().slice(0, 10), c: gs.indicators.quote[0].close[i] })).filter(x => x.c != null)
@@ -526,7 +534,7 @@ function run(P) {
     if (P.tracks.events) {
       const LB = P.evLook ?? 20
       const r20 = e => { const B = stocks[e.code].bars; return e.i >= LB ? B[e.i].c / B[e.i - LB].c : 1 }
-      const evList = (EV.get(pd) || []).filter(x => !(P.kindOff && P.kindOff.includes(x.kday ? 'kday_' + x.kind : x.kind)) && (!x.kday || P.kday) && (x.kind !== 'order' || P.orders) && (x.kind !== 'revup' || (P.revup && x.revPct >= (P.revMin ?? 10) && x.revPct < (P.revMax ?? 20))) && (!x.small || (P.smallMin && stocks[x.code].turn[x.i] >= P.smallMin && (!P.smallKinds || P.smallKinds.includes(x.kind)))) && (P.evAll || evRank(x) < 9))
+      const evList = (EV.get(pd) || []).filter(x => !(P.kindOff && P.kindOff.includes(x.kday ? 'kday_' + x.kind : x.kind)) && (!x.kday || P.kday) && (x.kind !== 'order' || P.orders) && (x.kind !== 'msales' || P.msales) && (x.kind !== 'revup' || (P.revup && x.revPct >= (P.revMin ?? 10) && x.revPct < (P.revMax ?? 20))) && (!x.small || (P.smallMin && stocks[x.code].turn[x.i] >= P.smallMin && (!P.smallKinds || P.smallKinds.includes(x.kind)))) && (P.evAll || evRank(x) < 9))
       if (P.evOrder === 'mom') evList.sort((a, b) => r20(b) - r20(a))
       else if (P.evOrder === 'rev') evList.sort((a, b) => r20(a) - r20(b))
       else if (P.evOrder === 'rankmom') evList.sort((a, b) => evRank(a) - evRank(b) || r20(b) - r20(a))
