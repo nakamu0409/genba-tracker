@@ -3610,6 +3610,9 @@ export function healthCheck(db, today) {
   const old = (db.considered || []).filter(r => r.final === false && r.date < D2 && !(r.lastDate >= D5))
   add(old.length > 0, 'stuck_considered', 'warn', '買おうとした銘柄の答え合わせが止まっている', old.map(r => r.id), '決算の記録（21:38）を確かめる')
 
+  const deb = (db.debates || []).filter(r => r.final === false && r.date < D2)
+  add(deb.length > 0, 'stuck_debate', 'warn', 'AIの会議の答え合わせが止まっている', deb.map(r => r.id), 'AIの会議（22:41）を確かめる')
+
   // 売買の記録
   const hole = live.filter(t => !ok(t.entry) || !ok(t.qty) || !t.date || (t.status === 'closed' && (!ok(t.exit) || !t.exitDate)))
   add(hole.length > 0, 'trade_hole', 'stop', '売買の記録に値段・株数・日付の抜け（現金がずれる）', hole.map(t => t.id), '楽天の約定の画面で埋める')
@@ -5067,7 +5070,7 @@ async function main() {
     return
   }
   if (args.includes('--health')) {
-    // --health <ArtifactData の out_dir> [--today YYYY-MM-DD]：仕組みの自己点検。out_dir の下に settings・trades・considered・intraday・alerts・pts_watch のフォルダ
+    // --health <ArtifactData の out_dir> [--today YYYY-MM-DD]：仕組みの自己点検。out_dir の下に settings・trades・considered・intraday・alerts・pts_watch・debates のフォルダ
     const dir = args[args.indexOf('--health') + 1]
     const read = col => {
       let names
@@ -5080,7 +5083,7 @@ async function main() {
     const today = args.includes('--today') ? args[args.indexOf('--today') + 1] : new Date(Date.now() + 9 * 3600e3).toISOString().slice(0, 10)
     const db = { settings: Object.fromEntries(st.map(d => [d.id, d])), trades }
     const missing = []
-    for (const c of ['considered', 'intraday', 'alerts', 'pts_watch']) { const r = read(c); if (r) db[c] = r; else missing.push(c) }
+    for (const c of ['considered', 'intraday', 'alerts', 'pts_watch', 'debates']) { const r = read(c); if (r) db[c] = r; else missing.push(c) }
     console.log(JSON.stringify({ ...healthCheck(db, today), not_read: missing }, null, 2))
     return
   }
