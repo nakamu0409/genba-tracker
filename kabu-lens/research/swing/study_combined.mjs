@@ -627,13 +627,14 @@ function run(P) {
             }
           }
         }
+        // kindMul（12/22）：種類ごとの金額の倍（例 { divup: 0.5 }。決算と同じ日の増配は kday_divup）
         // kdaySize・kdaySizeHigh（12/10 本人「1.10は怖い」）：決算と同じ日の増配の金額を何倍にするか（kdaySizeHigh は寄りが終値×1.02 を超えた回だけ）
         // kdaySizeFri（12/11 本人と出した案の③）：金曜に出た決算と同じ日の増配だけ金額をこの倍に（例 1＝いつもどおり）
         const kdayMul = e.kday && e.kind === 'divup' ? (P.kdaySizeFri != null && new Date(e.date + 'T00:00:00Z').getUTCDay() === 5 ? P.kdaySizeFri : P.kdaySize ?? 1) * (P.kdaySizeHigh && o > e.close * (1 + (P.kdayHighAt ?? 2) / 100) ? P.kdaySizeHigh : 1) : 1
         const usMul = (P.usDownMul && (e.kind === 'buyback' || e.kind === 'divup') && (ixPrev(d) ?? 0) <= (P.usDownCut ?? -2) ? P.usDownMul : 1)
           // soxEvMul（12/20 研究の日→本人と決定で本番）：前の夜（注文票を作る夜）に分かる SOX の20日（sox20(pd)＝前の営業日より前の米国の日まで）が soxEvCut（既定 −10%）以下なら、自社株買い・増配の金額をこの倍に（usMul と重ねがけ）
           * (P.soxEvMul && (e.kind === 'buyback' || e.kind === 'divup') && sox20(pd) <= (P.soxEvCut ?? -10) ? P.soxEvMul : 1)
-        const qty = Math.floor(Math.min(Math.min(P.evPosPct ? equityPrev * P.evPosPct / 100 : maxPos, cap) * usMul, cash) * (P.bbC === 'half' && isBbC(e) ? 0.5 : 1) * kdayMul / o / 100) * 100
+        const qty = Math.floor(Math.min(Math.min(P.evPosPct ? equityPrev * P.evPosPct / 100 : maxPos, cap) * usMul, cash) * (P.bbC === 'half' && isBbC(e) ? 0.5 : 1) * (P.kindMul?.[e.kday ? 'kday_' + e.kind : e.kind] ?? 1) * kdayMul / o / 100) * 100
         if (qty < 100) continue
         buys++
         held.add(e.code)
