@@ -3562,6 +3562,88 @@ export function nextTradingDate(date) {
   }
   return null
 }
+/** date の前の東証の営業日 */
+export function prevTradingDate(date) {
+  const d = new Date(date + 'T00:00:00Z')
+  for (let k = 0; k < 15; k++) {
+    d.setUTCDate(d.getUTCDate() - 1)
+    const s = d.toISOString().slice(0, 10)
+    if (d.getUTCDay() !== 0 && d.getUTCDay() !== 6 && !TSE_HOLIDAYS.has(s)) return s
+  }
+  return null
+}
+
+/**
+ * 仕組みの自己点検（12/22）。「動いたが記録が抜けた」を見つける。朝、寄りの前に回す前提。売買の判断はしない。
+ * db＝{settings:{doc_id:data}, trades, considered, intraday, alerts, pts_watch}（各記録に id）。today＝日本時間の YYYY-MM-DD
+ * problems[]：{id, level（stop＝注文や現金に響く／warn＝記録の抜け）, what, ids, fix}。fix_final＝final:false を付ければ直る記録
+ */
+export function healthCheck(db, today) {
+  const S = db.settings || {}
+  const D = prevTradingDate(today)
+  const D2 = prevTradingDate(D)
+  const D5 = [1, 2, 3].reduce(x => prevTradingDate(x), D2)
+  const problems = []
+  let checked = 0
+  const add = (bad, id, level, what, ids = [], fix = '') => { checked++; if (bad) problems.push({ id, level, what, ids: ids.slice(0, 20), count: ids.length, fix }) }
+  const jst = t => (t && Number.isFinite(Date.parse(t)) ? new Date(Date.parse(t) + 9 * 3600e3).toISOString().slice(0, 10) : '')
+  const last = a => (Array.isArray(a) && a.length ? (typeof a[a.length - 1] === 'string' ? a[a.length - 1] : a[a.length - 1].date || '') : '')
+  const main = S.main || {}
+  const trades = db.trades || []
+  const live = trades.filter(t => t.status === 'open' || t.status === 'closed')
+
+  // 夜の定期実行が、きのうの分まで書けているか
+  const isTradingDay = nextTradingDate(prevTradingDate(today)) === today
+  if (isTradingDay) add(!S.order_plan || S.order_plan.for_date !== today, 'order_plan', 'stop', `今日の注文票が無い（保存されているのは ${S.order_plan ? S.order_plan.for_date : 'なし'} の分）`, [], '夜の点検（22:20）を確かめる')
+  add((main.capitalAt || '') < D, 'capital', 'stop', `資金と現金が ${main.capitalAt || '不明'} のまま`, [], '夜の点検（22:20）を確かめる')
+  const paper = ['paper', 'paper_aggr', 'paper_live', 'paper_events', 'paper_live20'].filter(k => S[k] && last(S[k].history) < D2)
+  add(paper.length > 0, 'paper', 'warn', '練習口座が進んでいない', paper, '候補の記録（23:07）を確かめる')
+  const stats = ['cands_stats', 'nextday_stats', 'intraday_wide_stats', 'live_stats', 'marks_stats'].filter(k => S[k] && jst(S[k].updatedAt) < D)
+  add(stats.length > 0, 'stats', 'warn', '夜の集計が更新されていない', stats, '候補の記録（23:07）を確かめる')
+
+  // 答え合わせから漏れている記録
+  const noFinal = []
+  for (const col of ['considered', 'intraday']) for (const r of db[col] || []) if (r.final === undefined || r.final === null) noFinal.push({ col, id: r.id })
+  add(noFinal.length > 0, 'no_final', 'warn', '答え合わせの目印（final）が無い記録', noFinal.map(x => `${x.col}/${x.id}`), 'final: false を付ける')
+  const stuck = (db.intraday || []).filter(r => r.final === false && r.date < D5)
+  add(stuck.length > 0, 'stuck_intraday', 'warn', '場中の判定の答えが出ないまま', stuck.map(r => r.id), '決算の記録（21:38）を確かめる')
+  const old = (db.considered || []).filter(r => r.final === false && r.date < D2 && !(r.lastDate >= D5))
+  add(old.length > 0, 'stuck_considered', 'warn', '買おうとした銘柄の答え合わせが止まっている', old.map(r => r.id), '決算の記録（21:38）を確かめる')
+
+  // 売買の記録
+  const hole = live.filter(t => !ok(t.entry) || !ok(t.qty) || !t.date || (t.status === 'closed' && (!ok(t.exit) || !t.exitDate)))
+  add(hole.length > 0, 'trade_hole', 'stop', '売買の記録に値段・株数・日付の抜け（現金がずれる）', hole.map(t => t.id), '楽天の約定の画面で埋める')
+  const noRule = live.filter(t => !t.rule && t.date >= '2026-11-24')
+  add(noRule.length > 0, 'no_rule', 'warn', '「ルールどおりか」が空の売買', noRule.map(t => t.id), '')
+  const over = live.filter(t => t.status === 'open' && !t.frozen && (t.holdUntil ? t.holdUntil <= D : t.style === 'day' && t.date <= D))
+  add(over.length > 0, 'day_left', 'stop', '売る日を過ぎたのに保有中のまま（売った記録の入れ忘れか、売り忘れ）', over.map(t => t.id), '楽天の保有の画面を確かめる')
+  const noStop = live.filter(t => t.status === 'open' && !t.frozen && t.style !== 'day' && !t.holdUntil && !ok(t.stop))
+  add(noStop.length > 0, 'no_stop', 'stop', '損切りが決まっていない保有', noStop.map(t => t.id), '')
+
+  // 現金
+  if (ok(main.cashBase) && main.cashBaseAt) {
+    const c = cashNow(main, trades)
+    add(ok(main.cash) && Math.abs(c.cash - main.cash) > 1, 'cash_diff', 'stop', '保存された現金と、売買の記録からの計算が違う', [], '--cash-now の値に直す')
+    add(c.cash < 0, 'cash_minus', 'stop', '計算した現金がマイナス', [], '売りの記録の入れ忘れを確かめる')
+    const age = Math.round((Date.parse(today) - Date.parse(main.cashBaseAt)) / 864e5)
+    add(age > 14, 'cash_old', 'warn', `楽天の買付余力と合わせてから${age}日`, [], '余力と実現損益の画面を /kiroku で送ってもらう')
+  }
+
+  // 速報と PTS の記録（12/23 の分から項目をそろえた）
+  const al = (db.alerts || []).filter(a => a.date === D && a.date >= '2026-12-23' && !a.skip && !/^(kday_buyback|yutai_end)$/.test(a.kind || ''))
+  const lack = al.filter(a => !ok(a.close) || a.pts === undefined || (!ok(a.limit) && !ok(a.pts_cap)))
+  add(lack.length > 0, 'alert_fields', 'warn', '速報の記録に終値・PTS・寄指の抜け', lack.map(a => a.id), '夕方の速報の手順7を確かめる')
+  const pw = (db.pts_watch || []).filter(r => r.date === D2)
+  const noNext = pw.filter(r => !ok(r.next_close))
+  add(pw.length > 0 && noNext.length > pw.length / 5, 'pts_next', 'warn', '夜の PTS の記録に翌日の値が無い', noNext.map(r => r.id), '好材料の夜のPTSの記録（17:17）を確かめる')
+  add(isTradingDay && Array.isArray(db.pts_watch) && !db.pts_watch.some(r => r.date === D), 'pts_none', 'warn', `${D} の夜の PTS の記録が無い`, [], '好材料の夜のPTSの記録を確かめる')
+
+  // 来年の休場日
+  const ny = String(+today.slice(0, 4) + 1)
+  add(today.slice(5) >= '12-01' && ![...TSE_HOLIDAYS].some(d => d.startsWith(ny)), 'holidays', 'warn', `${ny}年の休場日がスクリプトに無い`, [], 'JPX の一覧で TSE_HOLIDAYS に足す')
+  return { ok: problems.length === 0, today, asof: D, checked, stops: problems.filter(p => p.level === 'stop').length, problems, fix_final: noFinal }
+}
+
 /** 連休の前の日か（次の営業日まで4日以上あく。年末年始は除く：11/21 の検証で年末年始明けだけ弱かった） */
 export function isPreHoliday(date) {
   const n = nextTradingDate(date)
@@ -4982,6 +5064,24 @@ async function main() {
   if (args.includes('--scan-wide')) {
     const file = args[args.indexOf('--scan-wide') + 1]
     console.log(JSON.stringify(await scanCandidates(JSON.parse(readFileSync(file, 'utf-8'))), null, 2))
+    return
+  }
+  if (args.includes('--health')) {
+    // --health <ArtifactData の out_dir> [--today YYYY-MM-DD]：仕組みの自己点検。out_dir の下に settings・trades・considered・intraday・alerts・pts_watch のフォルダ
+    const dir = args[args.indexOf('--health') + 1]
+    const read = col => {
+      let names
+      try { names = readdirSync(`${dir}/${col}`) } catch { return null }
+      return names.filter(n => n.endsWith('.json') && !n.startsWith('.')).map(n => ({ ...JSON.parse(readFileSync(`${dir}/${col}/${n}`, 'utf-8')), id: n.replace(/\.json$/, '') }))
+    }
+    const st = read('settings')
+    const trades = read('trades')
+    if (!st || !trades) { console.log(JSON.stringify({ error: 'settings か trades のフォルダが無い' })); return }
+    const today = args.includes('--today') ? args[args.indexOf('--today') + 1] : new Date(Date.now() + 9 * 3600e3).toISOString().slice(0, 10)
+    const db = { settings: Object.fromEntries(st.map(d => [d.id, d])), trades }
+    const missing = []
+    for (const c of ['considered', 'intraday', 'alerts', 'pts_watch']) { const r = read(c); if (r) db[c] = r; else missing.push(c) }
+    console.log(JSON.stringify({ ...healthCheck(db, today), not_read: missing }, null, 2))
     return
   }
   if (args.includes('--cash-now')) {
