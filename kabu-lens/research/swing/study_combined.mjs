@@ -443,10 +443,13 @@ function run(P) {
     lastYm = d.slice(0, 7)
     // ddCut：口座が最高値から ddCut% 以上下がっている間は、スイングなどの1回の損の上限を ddMult 倍にする
     const inDD = (P.ddCut && equityPrev < peakEq * (1 - P.ddCut / 100)) || (P.ma200Cut && belowMA(pd, P.maDays ?? 200))
+    // ddSteps（12/22 X の記事のブレーキ）：最高値からの下げが各段の%以上なら、全部の買いの金額と損の上限をその倍に（例 [[5, 0.5], [10, 0.25]]）
+    const ddNow = (1 - equityPrev / peakEq) * 100
+    const brake = (P.ddSteps || []).reduce((m, [at, x]) => (ddNow >= at ? x : m), 1)
     const vixHi = P.vixBoost && (VIXOF.get(d) ?? 0) >= (P.vixAt ?? 30)
     // riskFloor（11/25 本人の案：資金が小さいうちは1回の損の上限を一律◯円に）：資金×riskPct% が riskFloor 円より小さい間は riskFloor 円にする
-    const riskOne = Math.max(equityPrev * P.riskPct / 100, P.riskFloor || 0) * (inDD ? (P.ddMult ?? 0.5) : 1) * (vixHi ? P.vixBoost : 1)
-    const maxPos = equityPrev * P.maxPosPct / 100
+    const riskOne = Math.max(equityPrev * P.riskPct / 100, P.riskFloor || 0) * (inDD ? (P.ddMult ?? 0.5) : 1) * (vixHi ? P.vixBoost : 1) * brake
+    const maxPos = equityPrev * P.maxPosPct / 100 * brake
     const barOf = code => {
       if (code === 'ETF') {
         const k = bi.get(d)
