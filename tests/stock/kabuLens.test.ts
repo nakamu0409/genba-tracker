@@ -1283,6 +1283,9 @@ describe('引け前の目印・企業の行動・PTSの記録', () => {
     expect(nextDayOutcome(bars, { date: '2026-11-19', ref: 100, limit: 100 }).filled).toBe(false)
     expect(nextDayOutcome(bars, { date: '2026-11-24', ref: 105 })).toMatchObject({ final: false, pending: true })
     expect(nextDayOutcome(bars, { date: '2026-11-19', limitPct: 0.5 })).toMatchObject({ limit: 100, filled: false, cc_pct: 3 })
+    // ★決算増配の本番の上限は終値×1.10、題名のちがう自社株買いは×1.04（夜の記録の limitPct は 2 のまま）
+    const lim = (group?: string) => (nextDayOutcome(bars, { date: '2026-11-19', ref: 100, limitPct: 2, group }) as { limit?: number }).limit
+    expect([lim('kday_divup'), lim('waku'), lim('divup'), lim()]).toEqual([110, 104, 102, 102])
   })
   it('株式分割：5営業日目がまだ無ければ final にしない', () => {
     expect(nextDayOutcome(bars, { date: '2026-11-19', ref: 100, hold: 3 })).toMatchObject({ final: true, holdDate: '2026-11-24', hold_pct: 3.96 })
