@@ -1510,6 +1510,22 @@ export function isBuybackTitle(t) {
   return /自己株式/.test(s) && /取得/.test(s) && /(決定|事項)/.test(s) && !/(取得状況|結果|終了|完了|経過|ToSTNeT|立会外|訂正)/.test(s)
 }
 
+/**
+ * 題名が「自己株式の取得枠設定」「自己株式の取得に関するお知らせ」など、isBuybackTitle に入らない自社株買いか（12/23 本人と決定・試し）。
+ * 題名では買わない。開示 PDF で 取得の割合2%以上・市場で買う ものだけ（wakuCheck）、金額はいつもの半分・ほかの企業の行動の後
+ */
+export function isWakuTitle(t) {
+  const s = String(t || '')
+  if (isBuybackTitle(s) || !/(自己株式|自己の株式)/.test(s) || !/取得/.test(s)) return false
+  return !/(公開買付|特定の株主|子会社が保有|延長|事後調整|ＣＢ|CB|補足|取得状況|結果|終了|完了|経過|ToSTNeT|ＴｏＳＴＮｅＴ|立会外|訂正|消却|処分)/i.test(s)
+}
+export function wakuCheck({ pct, method } = {}) {
+  if (!ok(pct)) return { skip: true, why: '取得枠など：取得の割合を読めず' }
+  if (pct < 2) return { skip: true, why: `取得枠など：取得の割合 ${pct}%（2%未満）` }
+  if (method !== '市場') return { skip: true, why: `取得枠など：市場での買付と確かめられない（${method || '不明'}）` }
+  return { skip: false, why: `題名のちがう自社株買い（取得枠の設定など。12/23〜 試し：割合 ${pct}%・市場で買う。金額はいつもの半分）` }
+}
+
 /** 東証の呼値（ふつうの銘柄）で、x 以下の一番近い値段にそろえる */
 export function tickFloor(x) {
   if (!ok(x) || x <= 0) return null
@@ -1741,10 +1757,11 @@ export function pickEvents(rows, universe = null) {
   const out = new Map()
   for (const r of rows) {
     if (r.time < '15:00' || kessan.has(r.code) || (set && !set.has(r.code))) continue
-    const kind = isBuybackTitle(r.title) ? 'buyback' : isDividendUpTitle(r.title) ? 'divup' : isSplitTitle(r.title) ? 'split' : isOrderTitle(r.title) ? 'order' : null
+    const kind = isBuybackTitle(r.title) ? 'buyback' : isDividendUpTitle(r.title) ? 'divup' : isSplitTitle(r.title) ? 'split' : isOrderTitle(r.title) ? 'order' : isWakuTitle(r.title) ? 'waku' : null
     if (!kind) continue
     const prev = out.get(r.code)
-    if (prev && (prev.kind === 'buyback' || kind === 'split' || (kind === 'order' && prev.kind !== 'order'))) continue
+    if (kind === 'waku') { if (!prev) out.set(r.code, { code: r.code, name: r.name, time: r.time, title: r.title, kind: 'buyback', waku: true, pdf: r.pdf || null, ...(offering.has(r.code) ? { offering: true } : {}), ...(thirdParty.has(r.code) ? { third_party: true } : {}) }); continue }
+    if (prev && !prev.waku && (prev.kind === 'buyback' || kind === 'split' || (kind === 'order' && prev.kind !== 'order'))) continue
     out.set(r.code, { code: r.code, name: r.name, time: r.time, title: r.title, kind, pdf: r.pdf || null, ...(offering.has(r.code) ? { offering: true } : {}), ...(thirdParty.has(r.code) ? { third_party: true } : {}) })
   }
   return [...out.values()]
@@ -3454,7 +3471,7 @@ export function nextDayOutcome(bars, rec, bench = []) {
   const ref = ok(rec.ref) ? rec.ref : prev?.c
   const out = { final: false, nextDate: b.date, open: b.o, high: b.h, low: b.l, close: b.c }
   out.gap_pct = round((b.o / ref - 1) * 100, 2)
-  const limit = ok(rec.limit) ? rec.limit : ok(rec.limitPct) && ok(ref) ? tickFloor(ref * (1 + rec.limitPct / 100)) : null
+  const limit = ok(rec.limit) ? rec.limit : ok(rec.limitPct) && ok(ref) ? tickFloor(ref * (1 + (rec.group === 'waku' ? 4 : rec.limitPct) / 100)) : null
   if (ok(limit)) out.limit = limit
   out.filled = ok(limit) ? b.o <= limit : true
   out.oc_pct = round((b.c / b.o - 1) * 100, 2)
@@ -3884,7 +3901,7 @@ export function expectCheck(nextday, cands) {
 }
 
 /** 12/15 本人と決定（evDipFirst）：発表までの5日で −5% 以下だった企業の行動は先に買う */
-export const isDipFirst = r => r?.kind !== 'msales' && ok(r?.r5) && r.r5 <= -5 ? 1 : 0
+export const isDipFirst = r => r?.kind !== 'msales' && !r?.waku && ok(r?.r5) && r.r5 <= -5 ? 1 : 0
 
 /** 12/18 本人と決定（試し・evMarginFirst）：買い残が4週で −10% 以下に減っている自社株買いは、下げた株の次に先に買う
  *  （study_ev_margin：後半 +0.83／直近 +1.70%・勝ち65%。口座全体 後半 94.7→100.3・直近 160.5→173.8%。前半は信用残が無く確かめられない） */
@@ -3936,11 +3953,11 @@ export function orderPlan({ cash: cn, settings = {}, trades = [], events = [], s
   // 11/30 本人と試す（12/15 に見直す）：小さめの会社の大きい自社株買いは、寄指の上限を settings.bbLimitHot（例 1.08）倍に（10年の口座全体で3つの期間とも良い。偶然でも出る範囲）
   const hotL = Number(settings.bbLimitHot) || 0
   // 12/15 本人と決定（evDipFirst）：発表までの5日で −5% 以下の株を先に（ほかの順はそのまま＝安定ソート）。12/18〜 試し：その次に買い残が4週で −10% 以下の自社株買い（settings.evMarginFirst が false なら止める）
-  const evRows = [...(events || [])].sort((a, b) => (isDipFirst(b) - isDipFirst(a)) || (settings.evMarginFirst === false ? 0 : isMarginFirst(b) - isMarginFirst(a))).filter(r => !r.skip && !held.has(String(r.code)) && !/訂正/.test(r.title || '') && !(r.kind === 'msales' && settings.msalesTrial === false)).map(r => hotL && r.kind === 'buyback' && r.small_hot && ok(r.close) ? { ...r, limit: tickFloor(r.close * hotL), limit_note: `小さめの会社の大きい自社株買いは終値×${hotL}（12/15 まで試し）` } : r)
+  const evRows = [...(events || [])].sort((a, b) => (!!a.waku - !!b.waku) || (isDipFirst(b) - isDipFirst(a)) || (settings.evMarginFirst === false ? 0 : isMarginFirst(b) - isMarginFirst(a))).filter(r => !r.skip && !held.has(String(r.code)) && !/訂正/.test(r.title || '') && !(r.kind === 'msales' && settings.msalesTrial === false) && !(r.waku && settings.wakuTrial === false)).map(r => hotL && r.kind === 'buyback' && r.small_hot && ok(r.close) ? { ...r, limit: tickFloor(r.close * hotL), limit_note: `小さめの会社の大きい自社株買いは終値×${hotL}（12/15 まで試し）` } : r)
   for (const r of evRows) if (r.close_date && r.close_date !== today) stale.push(`企業の行動 ${r.name}（${r.code}）の終値が ${r.close_date} の分（今日の分でない）。寄指の値段は今日の終値で出し直す（自社株買い×1.03、ほかは×1.02）`)
   const evCap = r => Math.min(posCap, ok(r.turnover_avg) ? r.turnover_avg * 0.015 : posCap)
   // 自社株買いの現金が足りなければ、含み益の小さいスイングを今夜のPTSで売る（3a'）
-  const need = evRows.filter(r => r.kind === 'buyback').reduce((a, r) => a + evCap(r), 0)
+  const need = evRows.filter(r => r.kind === 'buyback' && !r.waku).reduce((a, r) => a + evCap(r), 0)
   const swPos = trades.filter(t => t.status === 'open' && t.style === 'swing' && !t.frozen && t.date !== today).map(t => ({ ...t, track: 'swing' }))
   const cash0 = cash, room0 = room
   let sells = pickSwingToSell(swPos, cash, need).map(t => {
@@ -5566,6 +5583,12 @@ async function main() {
         r.small_hot = !r.skip && isSmallHotBuyback(r.size_pct, r.turnover_avg)
         if (r.purpose) r.why = [...(r.why || []), PL[r.purpose] + (r.amount_oku ? `・総額 約${r.amount_oku}億円` : '')]
         if (r.small_hot) r.why = [...(r.why || []), '小さめの会社の大きい自社株買い（先に買う）']
+        // 12/23 本人と決定（試し）：題名のちがう自社株買い（取得枠の設定など）は、割合2%以上・市場で買うものだけ。金額は半分・上限は終値×1.04・順番はほかの後・答え合わせの組も分ける
+        if (r.waku) {
+          const w = wakuCheck(bp)
+          Object.assign(r, { skip: w.skip, small_hot: false, purpose_add: false, expect_pct: 0.35, size_mult: 0.5, badge: '自社株買い（取得枠など・試し）' })
+          r.why = [w.why, ...(r.purpose ? [PL[r.purpose] + (r.amount_oku ? `・総額 約${r.amount_oku}億円` : '')] : [])]
+        }
         // 12/16 本人の指摘：夜の点検（settings.bbLimitHot＝1.08）と値段がずれていた。--buyback でも同じ上限を出す（記録帳の settings を変えたらここも合わせる）
         if (r.small_hot && r.close > 0) { r.limit = tickFloor(r.close * 1.08); r.limit_note = '小さめの会社の大きい自社株買いは終値×1.08（夜の点検と同じ。試し）' }
         r.sell = '同じ日の大引けで売り（楽天の「引け」の成行は11:30より後に出す。朝に出すと前場の引け（11:30）で売れてしまう）'
@@ -5666,18 +5689,23 @@ async function main() {
     // 12/1 本人と決定（12/2 直した）：同じ日の株式の売出しは見送る
     for (const r of rows) { const why = eventExtraSkip(r); if (why) { r.skip = true; r.small_hot = false; r.purpose_add = false; r.why = [...(r.why || []), why] } }
     for (const r of rows) if (!r.skip && r.kind !== 'msales') Object.assign(r, eventGrade(r))
+    for (const r of rows) if (r.waku && !r.skip) r.grade_how = `${r.badge}｜金額はいつもの半分・上限は終値×1.04。${r.grade_how}`
     // 12/9 本人の希望：決算が良い日の増配（試し）には特別な印「★決算増配」を付ける（見出しの頭と grade_how の頭に出る）
     for (const r of rows) if (r.kday_trial && !r.skip) { r.badge = '★決算増配'; r.grade_how = `${r.badge}｜${r.kessan_need_look ? '短信を読めず：中身を見てから。' : ''}${r.grade_how}（上限は終値×1.10、金額はいつもの半分。寄りが終値×1.05 以上なら逆指値で残り半分＝満額。12/18〜 試し）｜決算：${r.kessan_summary || '—'}` }
     // 12/15 本人と決定（evDipFirst）：発表までの5日で −5% 以下の株を一番先に（10年の口座全体で前半・後半・直近とも良い 69.2／91.2／128.2 → 71.4／94.5／133.7%）
-    for (const r of rows) if (!r.skip && isDipFirst(r)) r.why = [...(r.why || []), `発表までの5日で ${r.r5}%（下げていた株を先に買う。12/15〜）`]
+    for (const r of rows) if (!r.skip && !r.waku && isDipFirst(r)) r.why = [...(r.why || []), `発表までの5日で ${r.r5}%（下げていた株を先に買う。12/15〜）`]
     // 12/18 本人と決定（試し）：自社株買いの買い残の4週の増減（株探の銘柄ページ）。−10% 以下なら下げた株の次に先に買う
     for (const r of rows) {
       if (r.skip || r.kind !== 'buyback') continue
       try { const mg = parseKabutanMargin(await fetchText(`https://kabutan.jp/stock/?code=${encodeURIComponent(r.code)}`)); r.buy_chg4 = mg.buy_chg4; r.margin_weeks = mg.weeks } catch { r.buy_chg4 = null }
-      if (isMarginFirst(r)) r.why = [...(r.why || []), `信用の買い残が4週で ${r.buy_chg4}%（減っている自社株買いを先に買う。12/18〜 試し）`]
+      if (!r.waku && isMarginFirst(r)) r.why = [...(r.why || []), `信用の買い残が4週で ${r.buy_chg4}%（減っている自社株買いを先に買う。12/18〜 試し）`]
     }
-    rows.sort((a, b) => (a.skip - b.skip) || (isDipFirst(b) - isDipFirst(a)) || (isMarginFirst(b) - isMarginFirst(a)) || (!!a.kday_trial - !!b.kday_trial) || ((a.kind === 'msales') - (b.kind === 'msales')) || (!!b.small_hot - !!a.small_hot) || (b.skip ? -1 : b.expect_pct) - (a.skip ? -1 : a.expect_pct))
-    console.log(JSON.stringify({ date: td.date, total_disclosures: td.total, msales_unread, msales_read, error: td.error || null, rule: '翌営業日に寄指（limit 以下なら寄りで買う。limit は自社株買い＝終値×1.04（11/27〜。小さめの会社の大きい自社株買い＝small_hot は×1.08）、増配・株式分割・受注＝終値×1.02）。order＝受注（11/25〜。同じ日の引成。いつもの銘柄だけ）。kind: buyback＝自社株買い（同じ日の引成で売る。良い条件＋取得の割合2%以上で2つ以上だけ買い、ほかは skip）、divup＝増配（同じ日の引成）、split＝株式分割（5営業日後の引成）、yutai_end＝株主優待の廃止（記録だけ。skip。11/21〜）。決算と同じ日の発表・立会外の取得は除く。expect_pct＝10年の検証での1回の平均（全体比の%）。small_hot（取得の割合2%以上・20日平均の売買代金3億円未満の自社株買い）を一番上に、あとは expect_pct の大きい順', rows }, null, 2))
+    rows.sort((a, b) => (a.skip - b.skip) || (!!a.waku - !!b.waku) || (isDipFirst(b) - isDipFirst(a)) || (isMarginFirst(b) - isMarginFirst(a)) || (!!a.kday_trial - !!b.kday_trial) || ((a.kind === 'msales') - (b.kind === 'msales')) || (!!b.small_hot - !!a.small_hot) || (b.skip ? -1 : b.expect_pct) - (a.skip ? -1 : a.expect_pct))
+    // 題名のちがう自社株買いは種類を waku にして出す（答え合わせの組を分けるため）。条件に届かないものは waku_skipped に分ける
+    const waku_skipped = rows.filter(r => r.waku && r.skip).map(r => ({ code: r.code, name: r.name, time: r.time, title: r.title, size_pct: r.size_pct ?? null, why: r.why }))
+    rows = rows.filter(r => !(r.waku && r.skip))
+    for (const r of rows) if (r.waku) r.kind = 'waku'
+    console.log(JSON.stringify({ date: td.date, total_disclosures: td.total, msales_unread, msales_read, waku_skipped, error: td.error || null, rule: '翌営業日に寄指（limit 以下なら寄りで買う。limit は自社株買い＝終値×1.04（11/27〜。小さめの会社の大きい自社株買い＝small_hot は×1.08）、増配・株式分割・受注＝終値×1.02）。order＝受注（11/25〜。同じ日の引成。いつもの銘柄だけ）。kind: buyback＝自社株買い（同じ日の引成で売る。良い条件＋取得の割合2%以上で2つ以上だけ買い、ほかは skip）、divup＝増配（同じ日の引成）、split＝株式分割（5営業日後の引成）、yutai_end＝株主優待の廃止（記録だけ。skip。11/21〜）。決算と同じ日の発表・立会外の取得は除く。expect_pct＝10年の検証での1回の平均（全体比の%）。small_hot（取得の割合2%以上・20日平均の売買代金3億円未満の自社株買い）を一番上に、あとは expect_pct の大きい順', rows }, null, 2))
     return
   }
   if (args.includes('--scan-now')) {
@@ -5754,7 +5782,7 @@ async function main() {
           const td = await fetchTdnet(day.paper.prevDate.replace(/-/g, ''))
           // 11/24〜：いつもの銘柄に無い会社の自社株買い・増配も、5分足を取りに行き、売買代金5,000万円以上なら数える（本番と同じ）
           const inUni = new Set(list.map(x => x.code))
-          buybacks = pickEvents(td.rows, null).filter(b => inUni.has(b.code) || ((b.kind === 'buyback' || b.kind === 'divup') && isTseCode(b.code)))
+          buybacks = pickEvents(td.rows, null).filter(b => inUni.has(b.code) || ((b.kind === 'buyback' || b.kind === 'divup') && isTseCode(b.code))).filter(b => !b.waku) // 題名のちがう自社株買いは開示を読まないと決められないので、練習口座では買わない
           for (const b of buybacks) {
             if (inUni.has(b.code) || day.paper.stocks[b.code]) continue
             try {
@@ -6041,7 +6069,7 @@ async function main() {
     const want = new Map()
     try {
       const td = await fetchTdnet(d)
-      for (const r of pickEvents(td.rows, null)) if (isTseCode(r.code) && String(r.time || '') >= '15:00') want.set(r.code, { name: r.name, kind: r.kind })
+      for (const r of pickEvents(td.rows, null)) if (isTseCode(r.code) && String(r.time || '') >= '15:00') want.set(r.code, { name: r.name, kind: r.waku ? 'waku' : r.kind })
     } catch { /* 開示が取れなくても続ける */ }
     try {
       const kz = await fetchKessan(d)

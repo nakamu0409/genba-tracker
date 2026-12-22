@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 // @ts-expect-error 型定義のない .mjs スクリプト
-import { parseMonthlyOrderPdf, eventGrade as eventGrade2, kdayContent, paperIndex, pickKdayEvents, kdayExpect, revupPct, isOfferingTitle, eventExtraSkip, parseRakutenIpo, buybackPurpose, goingConcernFromText, latestTanshinPdf, parseGoingConcern, isOrderTitle, parseOrderPdf, orderSizeNote, isMonthlyOrderTitle, parseBunbaiPage, expectCheck, orderPlan, isDipFirst, isMarginFirst, parseKabutanMargin, swingEntryVariants, eventExitVariants, liveStudyDay, mergeLiveStudy, below200, parseBuybackPdf, drawdownStop, nikkeiFutBrief, pickYutaiEnd, isPreHoliday, nextTradingDate, crashSignal, worldBrief, parseTanshin, cashNow, healthCheck, prevTradingDate, taxSince, surgePullback, archiveMerge, lowExit, marksOutcomes, mergeMarks, nextDayOutcome, mergeNextDay, parseKabutanFinance, splitFiveMin, paperNew, paperStep, pickSwingToSell, keepEventRow, paperSummary, paperInputOf, paperInputFromFive, paperReplay, isBuybackTitle, tickFloor, tickCeil, pickBuybacks, buybackScore, pickEvents, isDividendUpTitle, isSplitTitle, earningsMomentum, intradayWideDay, mergeIntradayWide, intradayReplay, intradayView, intradayContext, intradayOutcome, mergeIntradayStats, parseDilution, summarizeDilution, afternoonResult, returnCorrelation, candidateRow, signalsReport, consideredOutcome, mergeConsideredStats, summarizeConsideredStats, estimateNextEarnings, parseIrbankHistory, parseMatsuiRanking, parseTdnetList, tagTdnet, kessanOutcome, mergeKessanStats, summarizeKessanStats, classifyKessan, parseKabutanKessanList, businessDaysBetween, parseKabutanEarningsDate, preTradeCheck, analyze, atr, backtest, chaseFeatures, chaseRisk, dipRisk, mergeMoverStats, parseKabutanNews, summarizeMoverStats, ema, evaluateSignal, isTseCode, parseKabutanMovers, parseKabutanRanking, parseKabutanStock, parseYahoo, parseYahooNow, percentRank, rma, rsi, sma, summarize, tradeCard, isMonthlySalesTitle, monthlyReportMonth, parseMonthlySalesTable, monthlySalesChange, monthlySalesEvent, mergeMonthlyReads } from '../../.claude/scripts/kabu-lens.mjs'
+import { isWakuTitle, wakuCheck, parseMonthlyOrderPdf, eventGrade as eventGrade2, kdayContent, paperIndex, pickKdayEvents, kdayExpect, revupPct, isOfferingTitle, eventExtraSkip, parseRakutenIpo, buybackPurpose, goingConcernFromText, latestTanshinPdf, parseGoingConcern, isOrderTitle, parseOrderPdf, orderSizeNote, isMonthlyOrderTitle, parseBunbaiPage, expectCheck, orderPlan, isDipFirst, isMarginFirst, parseKabutanMargin, swingEntryVariants, eventExitVariants, liveStudyDay, mergeLiveStudy, below200, parseBuybackPdf, drawdownStop, nikkeiFutBrief, pickYutaiEnd, isPreHoliday, nextTradingDate, crashSignal, worldBrief, parseTanshin, cashNow, healthCheck, prevTradingDate, taxSince, surgePullback, archiveMerge, lowExit, marksOutcomes, mergeMarks, nextDayOutcome, mergeNextDay, parseKabutanFinance, splitFiveMin, paperNew, paperStep, pickSwingToSell, keepEventRow, paperSummary, paperInputOf, paperInputFromFive, paperReplay, isBuybackTitle, tickFloor, tickCeil, pickBuybacks, buybackScore, pickEvents, isDividendUpTitle, isSplitTitle, earningsMomentum, intradayWideDay, mergeIntradayWide, intradayReplay, intradayView, intradayContext, intradayOutcome, mergeIntradayStats, parseDilution, summarizeDilution, afternoonResult, returnCorrelation, candidateRow, signalsReport, consideredOutcome, mergeConsideredStats, summarizeConsideredStats, estimateNextEarnings, parseIrbankHistory, parseMatsuiRanking, parseTdnetList, tagTdnet, kessanOutcome, mergeKessanStats, summarizeKessanStats, classifyKessan, parseKabutanKessanList, businessDaysBetween, parseKabutanEarningsDate, preTradeCheck, analyze, atr, backtest, chaseFeatures, chaseRisk, dipRisk, mergeMoverStats, parseKabutanNews, summarizeMoverStats, ema, evaluateSignal, isTseCode, parseKabutanMovers, parseKabutanRanking, parseKabutanStock, parseYahoo, parseYahooNow, percentRank, rma, rsi, sma, summarize, tradeCard, isMonthlySalesTitle, monthlyReportMonth, parseMonthlySalesTable, monthlySalesChange, monthlySalesEvent, mergeMonthlyReads } from '../../.claude/scripts/kabu-lens.mjs'
 
 type Bar = { date: string, o: number, h: number, l: number, c: number, v: number }
 
@@ -1559,6 +1559,26 @@ describe('今ためているデータで確かめること（11/25〜）', () =>
 })
 
 describe('訂正の開示は企業の行動に数えない（11/25）', () => {
+  it('題名のちがう自社株買い（取得枠の設定など）は、中身で決めて半分の金額で（12/23〜 試し）', () => {
+    expect(isWakuTitle('自己株式の取得枠設定に関するお知らせ')).toBe(true)
+    expect(isWakuTitle('自己株式の取得に関するお知らせ')).toBe(true)
+    for (const t of ['自己株式取得に係る事項の決定に関するお知らせ', '自己株式の取得状況に関するお知らせ', '自己株式の取得及び自己株式立会外買付取引（ToSTNeT-3）による自己株式の買付けに関するお知らせ', '自己株式の処分に関するお知らせ', '自己株式の取得枠設定の結果']) expect(isWakuTitle(t)).toBe(false)
+    expect(wakuCheck({ pct: 5.3, method: '市場' }).skip).toBe(false)
+    expect(wakuCheck({ pct: 1.9, method: '市場' }).skip).toBe(true)
+    expect(wakuCheck({ pct: 5, method: 'ToSTNeT' }).skip).toBe(true)
+    expect(wakuCheck({ pct: null, method: '市場' }).skip).toBe(true)
+    // 同じ会社のほかの候補（増配など）は消さない。ふつうの題名があればそちら
+    const w = { code: '1111', name: 'A', time: '16:00', title: '自己株式の取得枠設定に関するお知らせ' }
+    expect(pickEvents([w])[0]).toMatchObject({ kind: 'buyback', waku: true })
+    for (const o of [[w, { ...w, title: '配当予想の修正（増配）に関するお知らせ' }], [{ ...w, title: '配当予想の修正（増配）に関するお知らせ' }, w]]) { const x = pickEvents(o); expect(x.length).toBe(1); expect(x[0].kind).toBe('divup'); expect(x[0].waku).toBeUndefined() }
+    // 注文票：ほかの企業の行動の後・金額は半分・wakuTrial が false なら出さない
+    const ev = [{ code: '1111', name: 'A', kind: 'waku', waku: true, size_mult: 0.5, close: 100, limit: 104, r5: -9, turnover_avg: 1e10, why: [] }, { code: '2222', name: 'B', kind: 'divup', close: 100, limit: 102, turnover_avg: 1e10, why: [] }]
+    const base = { cash: { cash: 1000000, risk_room: 100000, risk_one: 10000, pos_cap: 200000 }, trades: [], events: ev, today: '2026-12-23' }
+    const o = orderPlan({ ...base, settings: {} }).events
+    expect(o.map((x: any) => x.code)).toEqual(['2222', '1111'])
+    expect(o[1].qty).toBe(900)
+    expect(orderPlan({ ...base, settings: { wakuTrial: false } }).events.map((x: any) => x.code)).toEqual(['2222'])
+  })
   it('訂正', () => {
     expect(isBuybackTitle('（訂正）「自己株式取得に係る事項の決定に関するお知らせ」の一部訂正について')).toBe(false)
     expect(isBuybackTitle('自己株式取得に係る事項の決定に関するお知らせ')).toBe(true)
