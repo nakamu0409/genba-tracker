@@ -3167,6 +3167,19 @@ export function drawdownStop(settings = {}, capital = settings.capital) {
   return { stop: dd <= -lim, dd_pct: dd, limit: lim }
 }
 
+/**
+ * 下げたら半分のブレーキ（12/22 本人と決定・試し）：資金が一番高いときから settings.ddHalfPct%（10）以上下げている間は、
+ * 新しい買いの1銘柄の上限・1回の損の上限・損の合計の上限を半分にする。戻れば元どおり。持っている株は売らない。ddHalfPct が無ければ働かない
+ *   10年の試算（study_combined の ddSteps [[10, 0.5]]）：年の log% 71.7 → 70.0、1年の一番の下げの平均 −15.6 → −14.2%、最悪 −28.6 → −21.8%
+ */
+export function ddBrake(settings = {}, capital = settings.capital) {
+  const at = settings.ddHalfPct
+  if (!ok(at) || !(at > 0) || !ok(capital)) return { on: false, mult: 1, note: null }
+  const peak = Math.max(ok(settings.capitalPeak) ? settings.capitalPeak : 0, capital)
+  const on = peak > 0 && capital <= peak * (1 - at / 100)
+  return { on, mult: on ? 0.5 : 1, note: on ? `下げのブレーキ（試し）：資金が一番高いときから ${round((capital / peak - 1) * 100, 1)}%。${at}%以上下げている間は、新しい買いの金額を半分にする（計算ずみ。持っている株はそのまま）` : null }
+}
+
 export function cashNow(settings, trades) {
   const base = settings.cashBase ?? settings.cash
   const since = settings.cashBaseAt ?? settings.capitalAt
@@ -3202,16 +3215,20 @@ export function cashNow(settings, trades) {
   const ddStop = drawdownStop(settings, capital)
   // 1回の損の上限・1銘柄の上限・損の合計（11/25：夜の点検が自分で計算すると古い数え方（今の値段から）になったので、ここで出す）
   // 損の合計＝持ち越す保有（style が day でない・frozen でない）の（買値 − 損切り）× 株数（0未満は0。損切りが無い保有は1回の上限いっぱい。11/24 本人と決定）
-  const risk_one = ok(settings.riskPct) ? Math.round(capital * settings.riskPct / 100) : null
-  const pos_cap = ok(settings.maxPosPct) ? Math.round(capital * settings.maxPosPct / 100) : null
+  // risk_one・pos_cap・risk_cap・risk_room は新しい買い用（ブレーキ中は半分）。持っている株の点検は _full（半分にしない）で見る
+  const brake = ddBrake(settings, capital)
+  const risk_one_full = ok(settings.riskPct) ? Math.round(capital * settings.riskPct / 100) : null
+  const pos_cap_full = ok(settings.maxPosPct) ? Math.round(capital * settings.maxPosPct / 100) : null
+  const risk_one = ok(risk_one_full) ? Math.round(risk_one_full * brake.mult) : null
+  const pos_cap = ok(pos_cap_full) ? Math.round(pos_cap_full * brake.mult) : null
   const risk_cap = ok(risk_one) && ok(settings.maxOpenRiskMult) ? Math.round(risk_one * settings.maxOpenRiskMult) : null
   const positions_risk = trades.filter(t => t.status === 'open' && !t.frozen && t.style !== 'day').map(t => {
-    const r = ok(t.stop) && ok(t.entry) ? Math.max(0, (t.entry - t.stop) * (t.qty || 0)) : risk_one
-    return { id: t.id, name: t.name, code: t.code, risk: ok(r) ? Math.round(r) : null, over: ok(r) && ok(risk_one) ? r > risk_one : null, no_stop: !ok(t.stop) }
+    const r = ok(t.stop) && ok(t.entry) ? Math.max(0, (t.entry - t.stop) * (t.qty || 0)) : risk_one_full
+    return { id: t.id, name: t.name, code: t.code, risk: ok(r) ? Math.round(r) : null, over: ok(r) && ok(risk_one_full) ? r > risk_one_full : null, no_stop: !ok(t.stop) }
   })
   const open_risk = positions_risk.some(x => !ok(x.risk)) ? null : positions_risk.reduce((a, x) => a + x.risk, 0)
   const risk_room = ok(risk_cap) && ok(open_risk) ? risk_cap - open_risk : null
-  return { cash: Math.round(cash), capital, tax, invested: Math.round(invested), frozenValue: Math.round(frozenValue), capitalPeak, drawdown_pct, dd_stop: ddStop.stop, since, base, moves, unknown, risk_one, pos_cap, risk_cap, open_risk, risk_room, positions_risk }
+  return { cash: Math.round(cash), capital, tax, invested: Math.round(invested), frozenValue: Math.round(frozenValue), capitalPeak, drawdown_pct, dd_stop: ddStop.stop, dd_half: brake.on, dd_half_note: brake.note, risk_one_full, pos_cap_full, since, base, moves, unknown, risk_one, pos_cap, risk_cap, open_risk, risk_room, positions_risk }
 }
 
 // ---- 答えが出終わった記録を1日1件にまとめる（記録帳のデータベースは全部で25,000件まで）----------------
@@ -4014,7 +4031,7 @@ export function orderPlan({ cash: cn, settings = {}, trades = [], events = [], s
       o.qty_usdown = q2
     } }
   const swNote = swRows.length === 0 ? 'スイングの候補なし' : swOrders.length ? null : tooBig === swRows.length - blocked.length ? 'どれも100株で1回の損の上限を超える' : room <= 0 ? '損の合計の空きが無い' : '現金・空きが足りない'
-  return { today, stale, sox20: sox ? { ...sox, on: soxOn, note: soxOn ? `SOX の20日が ${sox.pct}%（−10%以下）：自社株買い・増配の株数を ×1.5 にした（NASDAQ の ×1.5 と重ねがけ）` : null } : null, cash_start: cn.cash, room_start: cn.risk_room, risk_one: riskOne, pos_cap: posCap, bunbai: bnOrders, bunbai_dropped: bnDropped, pts_sells: sells, events: evOrders, events_dropped: evDropped, events_skipped: evSkipped, swing: swOrders, swing_candidates: swRows.length, swing_cut_by_filter: swCut.length, swing_blocked_earnings: blocked, swing_ref: swOrders.length ? null : ref, swing_note: swNote, room_left: Math.round(room), cash_left: Math.round(cash) }
+  return { today, stale, sox20: sox ? { ...sox, on: soxOn, note: soxOn ? `SOX の20日が ${sox.pct}%（−10%以下）：自社株買い・増配の株数を ×1.5 にした（NASDAQ の ×1.5 と重ねがけ）` : null } : null, cash_start: cn.cash, room_start: cn.risk_room, risk_one: riskOne, pos_cap: posCap, dd_half: !!cn.dd_half, dd_half_note: cn.dd_half_note ?? null, bunbai: bnOrders, bunbai_dropped: bnDropped, pts_sells: sells, events: evOrders, events_dropped: evDropped, events_skipped: evSkipped, swing: swOrders, swing_candidates: swRows.length, swing_cut_by_filter: swCut.length, swing_blocked_earnings: blocked, swing_ref: swOrders.length ? null : ref, swing_note: swNote, room_left: Math.round(room), cash_left: Math.round(cash) }
 }
 
 export function paperStep(prev, { date, stocks = {}, cands = [], buybacks = [], usBear = false }) {
@@ -4920,8 +4937,10 @@ export function preTradeCheck(a) {
   const price = a.price
   const stop = ok(a.atr) && ok(price) ? tick(Math.max(1, price - 2 * a.atr)) : null
   const riskPerShare = ok(stop) ? price - stop : null
-  const lossLimit = ok(st.capital) && ok(st.riskPct) ? Math.floor(st.capital * st.riskPct / 100) : null
-  const posLimit = ok(st.capital) && ok(st.maxPosPct) ? Math.floor(st.capital * st.maxPosPct / 100) : null
+  const brake = ddBrake(st)
+  if (brake.on) warnings.push(brake.note)
+  const lossLimit = ok(st.capital) && ok(st.riskPct) ? Math.floor(st.capital * st.riskPct / 100 * brake.mult) : null
+  const posLimit = ok(st.capital) && ok(st.maxPosPct) ? Math.floor(st.capital * st.maxPosPct / 100 * brake.mult) : null
   const caps = []
   if (ok(lossLimit) && riskPerShare > 0) caps.push(['損失の上限', Math.floor(lossLimit / riskPerShare)])
   if (ok(posLimit) && price > 0) caps.push(['1銘柄の上限', Math.floor(posLimit / price)])

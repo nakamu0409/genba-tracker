@@ -1422,6 +1422,21 @@ describe('資金の下げの歯止め（11/21）', () => {
     expect(c.dd_stop).toBe(true)
     expect(cashNow({ cash: 300000, cashBase: 300000, cashBaseAt: '2026-11-20', capitalPeak: 200000 }, []).capitalPeak).toBe(300000)
   })
+  it('10%以上下げている間は、新しい買いの上限を半分に（12/22〜 試し）', () => {
+    const st = { cash: 90000, cashBase: 90000, cashBaseAt: '2026-12-22', capitalPeak: 100000, riskPct: 1, maxPosPct: 60, maxOpenRiskMult: 3 }
+    expect(cashNow(st, [])).toMatchObject({ dd_half: false, pos_cap: 54000 })
+    expect(cashNow({ ...st, ddHalfPct: 10 }, [])).toMatchObject({ dd_half: true, pos_cap: 27000, pos_cap_full: 54000, risk_one: 450, risk_room: 1350 })
+    expect(cashNow({ ...st, cashBase: 90100, ddHalfPct: 10 }, []).dd_half).toBe(false)
+    // 持っている株の点検には半分を使わない
+    const c = cashNow({ ...st, cashBase: 80000, ddHalfPct: 10 }, [{ id: 'a', status: 'open', style: 'swing', date: '2026-12-01', entry: 100, last: 100, stop: 93, qty: 100 }])
+    expect(c.positions_risk[0]).toMatchObject({ risk: 700, over: false })
+    const p = { code: '1111', price: 100, atr: 1, positions: [] }
+    const s2 = { capital: 90000, capitalPeak: 100000, cash: 90000, riskPct: 5, maxPosPct: 60 }
+    expect(preTradeCheck({ ...p, settings: s2 }).mini_shares_max).toBe(540)
+    const r = preTradeCheck({ ...p, settings: { ...s2, ddHalfPct: 10 } })
+    expect(r.mini_shares_max).toBe(270)
+    expect(r.warnings.some((w: string) => w.includes('下げのブレーキ'))).toBe(true)
+  })
   it('買う前チェックも止める', () => {
     const r = preTradeCheck({ code: '1111', price: 1000, atr: 20, settings: { capital: 400000, capitalPeak: 600000, riskPct: 1, maxPosPct: 62, cash: 400000 }, positions: [] })
     expect(r.blocks.some((b: string) => b.includes('資金の下げの歯止め'))).toBe(true)
