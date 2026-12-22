@@ -4654,8 +4654,11 @@ export async function intradayResult(records, prevStats = null) {
   for (const r of records) if (!r.final) (byCode.get(r.code) || byCode.set(r.code, []).get(r.code)).push(r)
   for (const [code, recs] of byCode) {
     let days = {}
+    // ふつうは直近5日。数え漏れて古くなった記録があれば、Yahoo の5分足が残っている60日前まで見る
+    const oldest = Math.min(...recs.map(r => Date.parse(r.date)).filter(Number.isFinite))
+    const range = Date.now() - oldest > 4 * 86400000 ? '60d' : '5d'
     try {
-      days = splitFiveMin(await fetchJson(`https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(code)}.T?range=5d&interval=5m`))
+      days = splitFiveMin(await fetchJson(`https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(code)}.T?range=${range}&interval=5m`))
     } catch {
       continue
     }
