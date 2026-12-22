@@ -30,3 +30,4 @@ logs
 
 # 株レンズが受け取ったパケット（銘柄・保有状況がわかるのでコミットしない）
 kabu-lens/packets/
+kabu-lens/research/waku_pdfs.json
