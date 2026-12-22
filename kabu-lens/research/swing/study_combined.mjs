@@ -313,6 +313,7 @@ const DIVT = {}
 for (const f of ['../irevents.json', '../irevents2.json']) { try { for (const [c, l] of Object.entries(JSON.parse(readFileSync(new URL(f, import.meta.url), 'utf-8')))) for (const r of l || []) DIVT[`${c}|${r.date}`] = (DIVT[`${c}|${r.date}`] || '') + ' ' + r.title } catch {} }
 const bbPurposeOk = e => { const pu = BBP[`${e.code}|${e.date}`]; return (pu === 'return' || pu === 'ma') && (e.score ?? 0) >= 1 }
 // order（受注。ORDERS=1 のときだけ読まれる。11/25 試算）は増配の次。cfg.orders が無ければ外す
+const vol20 = e => { const B = stocks[e.code].bars; let q = 0; for (let k = e.i - 19; k <= e.i; k++) q += (B[k].c / B[k - 1].c - 1) ** 2; return Math.max(0.1, Math.sqrt(q / 20) * 100) }
 const evRank = e => (e.kind === 'split' ? 0 : e.kind === 'buyback' && e.score >= 2 ? 1 : e.kind === 'divup' ? 2 : e.kind === 'order' ? 2.5 : e.kind === 'revup' ? 2.7 : e.kind === 'msales' ? 2.8 : e.kind === 'buyback' && e.score === 1 ? 3 : 9)
 // 米国の下げ相場
 const gs = JSON.parse(readFileSync(new URL('../world/GSPC.json', import.meta.url), 'utf-8')).chart.result[0]
@@ -630,6 +631,7 @@ function run(P) {
             }
           }
         }
+        // evVol（12/22 X の記事の「荒いときは小さく」）：企業の行動の金額を min(1, evVol ÷ その株の20日の1日の値動き%) 倍に（増やす向きには使わない。現金だけなので）
         // kindMul（12/22）：種類ごとの金額の倍（例 { divup: 0.5 }。決算と同じ日の増配は kday_divup）
         // kdaySize・kdaySizeHigh（12/10 本人「1.10は怖い」）：決算と同じ日の増配の金額を何倍にするか（kdaySizeHigh は寄りが終値×1.02 を超えた回だけ）
         // kdaySizeFri（12/11 本人と出した案の③）：金曜に出た決算と同じ日の増配だけ金額をこの倍に（例 1＝いつもどおり）
@@ -637,7 +639,7 @@ function run(P) {
         const usMul = (P.usDownMul && (e.kind === 'buyback' || e.kind === 'divup') && (ixPrev(d) ?? 0) <= (P.usDownCut ?? -2) ? P.usDownMul : 1)
           // soxEvMul（12/20 研究の日→本人と決定で本番）：前の夜（注文票を作る夜）に分かる SOX の20日（sox20(pd)＝前の営業日より前の米国の日まで）が soxEvCut（既定 −10%）以下なら、自社株買い・増配の金額をこの倍に（usMul と重ねがけ）
           * (P.soxEvMul && (e.kind === 'buyback' || e.kind === 'divup') && sox20(pd) <= (P.soxEvCut ?? -10) ? P.soxEvMul : 1)
-        const qty = Math.floor(Math.min(Math.min(P.evPosPct ? equityPrev * P.evPosPct / 100 : maxPos, cap) * usMul, cash) * (P.bbC === 'half' && isBbC(e) ? 0.5 : 1) * (P.kindMul?.[e.kday ? 'kday_' + e.kind : e.kind] ?? 1) * kdayMul / o / 100) * 100
+        const qty = Math.floor(Math.min(Math.min(P.evPosPct ? equityPrev * P.evPosPct / 100 : maxPos, cap) * usMul, cash) * (P.bbC === 'half' && isBbC(e) ? 0.5 : 1) * (P.kindMul?.[e.kday ? 'kday_' + e.kind : e.kind] ?? 1) * (P.evVol ? Math.min(1, P.evVol / vol20(e)) : 1) * kdayMul / o / 100) * 100
         if (qty < 100) continue
         buys++
         held.add(e.code)
