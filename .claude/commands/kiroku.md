@@ -18,6 +18,6 @@ description: 【記録】楽天の画面の写真（約定一覧・保有一覧�
    - **売付**：保有中の記録の status を "closed"、exit（約定単価）、exitDate、損益を note に1行。損切りの逆指値で売れたか、利確か、自分で売ったかを書く。
    - 楽天の平均取得価額が記録と違うとき（買い足しや一部の売り）は、保有一覧の値を entry に入れ、なぜ変わったかを note に1行。
 4. 保有一覧と記録の保有（status が open）を比べる。記録にあって保有に無い株・保有にあって記録に無い株があれば、本人に「売りましたか／いつ買いましたか」と聞く（勝手に閉じない）。**執行中が0の保有（frozen: true を除く）は「損切りの注文が入っていない」と1行目に書く。**
-5. 買付余力の写真があれば、settings/main の cashBase にその額、cashBaseAt にその日付（場中なら前の営業日ではなく今日。ただし今日まだ約定していない注文がある場合はそれを本人に確かめる）を update する。そのあと `node .claude/scripts/kabu-lens.mjs --cash-now <settings の JSON> <trades の JSON>` で cash と capital を計算し直して settings/main に書く（capital は放置の保有を数えない）。
+5. 買付余力の写真があれば、settings/main の cashBase にその額、cashBaseAt にその日付（場中なら前の営業日ではなく今日。ただし今日まだ約定していない注文がある場合はそれを本人に確かめる）を update する。cashSeen（「月/日」）も直す。夜の PTS で買って次の営業日の日付で記録した分は、その額を cashBase に足し戻す。**ytdPnl（その年の楽天の実現損益）も cashBaseAt までの数字に直す**（実現損益の写真が無ければ、前の ytdPnl に、前の cashBaseAt より後〜新しい cashBaseAt までに売った損益を足す。買値は1円未満を切り上げ。税金の計算の元になる）。そのあと `node .claude/scripts/kabu-lens.mjs --cash-now <settings の JSON> <trades の JSON>` で cash と capital を計算し直して settings/main に書く（capital は放置の保有を数えない）。
 6. 書いたことを短く伝える：入れた・直した記録（銘柄・値段・株数）、今日の確定した損益、今の現金と資金、注文が入っていない保有、今日の買いの回数（dayTradeMax と比べる）。
 7. 記録帳の書き込みは batch で、既存の記録は if_version を付ける。trades と settings/main 以外は変えない。
