@@ -1578,6 +1578,12 @@ describe('訂正の開示は企業の行動に数えない（11/25）', () => {
     const ev = [{ code: '1111', name: 'A', kind: 'waku', waku: true, size_mult: 0.5, close: 100, limit: 104, r5: -9, turnover_avg: 1e10, why: [] }, { code: '2222', name: 'B', kind: 'divup', close: 100, limit: 102, turnover_avg: 1e10, why: [] }]
     const base = { cash: { cash: 1000000, risk_room: 100000, risk_one: 10000, pos_cap: 200000 }, trades: [], events: ev, today: '2026-12-23' }
     const o = orderPlan({ ...base, settings: {} }).events
+    // swingOff（12/23〜）：スイングは注文票に出さず、企業の行動はそのまま
+    const scan = { date: '2026-12-23', rows: [{ code: '3333', name: 'C', kind: 'GAP', pass: true, date: '2026-12-23', close: 100, stop: 95, target: 110, score: 80 }] }
+    expect(orderPlan({ ...base, scan, settings: {} }).swing.map((x: any) => x.code)).toEqual(['3333'])
+    const off = orderPlan({ ...base, scan, settings: { swingOff: true } })
+    expect([off.swing.length, off.stale.length, off.events.length]).toEqual([0, 0, o.length])
+    expect(off.swing_note).toContain('外した')
     expect(o.map((x: any) => x.code)).toEqual(['2222', '1111'])
     expect(o[1].qty).toBe(900)
     expect(orderPlan({ ...base, settings: { wakuTrial: false } }).events.map((x: any) => x.code)).toEqual(['2222'])

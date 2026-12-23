@@ -4003,7 +4003,10 @@ export function orderPlan({ cash: cn, settings = {}, trades = [], events = [], s
   const evSkipped = (events || []).filter(r => r.skip).map(r => ({ code: r.code, name: r.name, why: (r.why || []).slice(-1)[0] || '' }))
   // スイング（3・3b）
   let swRows = []
-  if (!scan?.rows) stale.push('スイングの候補（--scan-wide）が無い')
+  // 12/23 本人と決定：スイングは本番から外す（settings.swingOff。10年の試算で増え方は同じ・本番は10回で勝ち1回）。候補の記録と練習口座は続ける。戻すときは false
+  const swOff = settings.swingOff === true
+  if (swOff) { /* 候補を見ない（空きと現金は企業の行動に残す） */ }
+  else if (!scan?.rows) stale.push('スイングの候補（--scan-wide）が無い')
   else if (scan.date !== today) stale.push(`スイングの候補の日付が ${scan.date}（今日の分でない）。約170銘柄のパケットで代わりにする`)
   else swRows = scan.rows.filter(r => r.pass && r.date === today && !held.has(String(r.code)))
   // 11/27 本人と決定（本番）：スイングは値段が swingMaxPrice 円未満で、合図の日の出来高が20日平均の swingMaxVolRel 倍未満の候補だけ（10年の口座全体で3つの期間そろって良い。study_loser_model.mjs）
@@ -4050,7 +4053,7 @@ export function orderPlan({ cash: cn, settings = {}, trades = [], events = [], s
       extra -= (q2 - o.qty) * o.limit
       o.qty_usdown = q2
     } }
-  const swNote = swRows.length === 0 ? 'スイングの候補なし' : swOrders.length ? null : tooBig === swRows.length - blocked.length ? 'どれも100株で1回の損の上限を超える' : room <= 0 ? '損の合計の空きが無い' : '現金・空きが足りない'
+  const swNote = swOff ? 'スイングは本番から外した（12/23〜。候補の記録だけ続ける）' : swRows.length === 0 ? 'スイングの候補なし' : swOrders.length ? null : tooBig === swRows.length - blocked.length ? 'どれも100株で1回の損の上限を超える' : room <= 0 ? '損の合計の空きが無い' : '現金・空きが足りない'
   return { today, stale, sox20: sox ? { ...sox, on: soxOn, note: soxOn ? `SOX の20日が ${sox.pct}%（−10%以下）：自社株買い・増配の株数を ×1.5 にした（NASDAQ の ×1.5 と重ねがけ）` : null } : null, cash_start: cn.cash, room_start: cn.risk_room, risk_one: riskOne, pos_cap: posCap, dd_half: !!cn.dd_half, dd_half_note: cn.dd_half_note ?? null, bunbai: bnOrders, bunbai_dropped: bnDropped, pts_sells: sells, events: evOrders, events_dropped: evDropped, events_skipped: evSkipped, swing: swOrders, swing_candidates: swRows.length, swing_cut_by_filter: swCut.length, swing_blocked_earnings: blocked, swing_ref: swOrders.length ? null : ref, swing_note: swNote, room_left: Math.round(room), cash_left: Math.round(cash) }
 }
 
