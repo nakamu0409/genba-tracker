@@ -2150,6 +2150,8 @@ describe('healthCheck（12/22：仕組みの自己点検）', () => {
     db.settings.order_plan.for_date = '2026-12-24'
     db.alerts.push({ id: 'a', date: '2026-12-23', kind: 'buyback', close: 100, limit: 104, pts: null }, { id: 'b', date: '2026-12-23', kind: 'buyback', close: 100 })
     const p = healthCheck(db, '2026-12-24').problems.find((x: any) => x.id === 'alert_fields')
+    // 練習口座がきのうの分だけ抜けても見つける（12/16 の抜けから）
+    expect(healthCheck(db, '2026-12-24').problems.find((x: any) => x.id === 'paper')?.ids).toContain('paper')
     expect(p.ids).toEqual(['b'])
   })
   it('今夜の PTS で買った分（次の営業日の日付）は、売り忘れにしない', () => {

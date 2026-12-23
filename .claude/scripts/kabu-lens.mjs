@@ -3763,8 +3763,8 @@ export function healthCheck(db, today) {
   const isTradingDay = nextTradingDate(prevTradingDate(today)) === today
   if (isTradingDay) add(!S.order_plan || S.order_plan.for_date !== today, 'order_plan', 'stop', `今日の注文票が無い（保存されているのは ${S.order_plan ? S.order_plan.for_date : 'なし'} の分）`, [], '夜の点検（22:20）を確かめる')
   add((main.capitalAt || '') < D, 'capital', 'stop', `資金と現金が ${main.capitalAt || '不明'} のまま`, [], '夜の点検（22:20）を確かめる')
-  const paper = ['paper', 'paper_aggr', 'paper_live', 'paper_events', 'paper_live20'].filter(k => S[k] && last(S[k].history) < D2)
-  add(paper.length > 0, 'paper', 'warn', '練習口座が進んでいない', paper, '候補の記録（23:07）を確かめる')
+  const paper = ['paper', 'paper_aggr', 'paper_live', 'paper_events', 'paper_live20'].filter(k => S[k] && last(S[k].history) < D)
+  add(paper.length > 0, 'paper', 'warn', `練習口座が ${D} の分まで進んでいない`, paper, '候補の記録（23:07）が途中で止まっていないか確かめる')
   const stats = ['cands_stats', 'nextday_stats', 'intraday_wide_stats', 'live_stats', 'marks_stats'].filter(k => S[k] && jst(S[k].updatedAt) < D)
   add(stats.length > 0, 'stats', 'warn', '夜の集計が更新されていない', stats, '候補の記録（23:07）を確かめる')
 
