@@ -1095,6 +1095,13 @@ describe('企業の行動の開示（自社株買い・増配・株式分割）'
     const day = (o: number, c: number) => [{ m: 540, o, h: Math.max(o, c) + 5, l: Math.min(o, c) - 5, c, v: 1000 }]
     const stocks = { 1111: { bars: day(1000, 1010), ctx: { prevClose: 1000 }, r20: -5 }, 2222: { bars: day(1000, 1010), ctx: { prevClose: 1000 }, r20: 12 } }
     const bb = [{ code: '1111', kind: 'split' }, { code: '2222', kind: 'buyback' }]
+    // 12/23：同じ朝の2つ目の買いに、1つ目で使ったお金は使えない（引けで戻る）
+    { const two = { 1111: { bars: day(1000, 1010), ctx: { prevClose: 1000 } }, 2222: { bars: day(1000, 1010), ctx: { prevClose: 1000 } } }
+      const z = paperStep(paperNew({ slipPct: 0, bbMax: 2, evPosPct: 80 }), { date: '2026-11-20', stocks: two, buybacks: [{ code: '1111', kind: 'buyback' }, { code: '2222', kind: 'buyback' }] })
+      const used = z.trades.map((x: any) => x.qty * x.entry), cap = z.state.params.capital
+      expect(used[1]).toBeLessThan(used[0])
+      expect(used[0] + used[1]).toBeLessThanOrEqual(cap)
+      expect(z.state.cash).toBe(cap + z.trades.reduce((q: number, x: any) => q + x.pnl, 0)) }
     const a = paperStep(paperNew({ slipPct: 0, bbMax: 1 }), { date: '2026-11-20', stocks, buybacks: bb })
     const b = paperStep(paperNew({ slipPct: 0, bbMax: 1, evOrder: 'mom' }), { date: '2026-11-20', stocks, buybacks: bb })
     expect(a.state.positions.map(x => x.code).concat(a.trades.map(x => x.code))).toEqual(['1111'])

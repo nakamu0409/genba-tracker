@@ -463,6 +463,7 @@ function run(P) {
     // riskFromEntry：損の合計を「今の値段から損切りまで」ではなく「買値から損切りまで」で数える（損切りを買値より上に上げた株は0）
     const openRisk = () => pos.filter(p => p.track === 'swing' || p.track === 'surge').reduce((s, p) => s + Math.max(0, (P.riskFromEntry ? p.entry : p.last) - p.stop) * p.qty, 0)
     let buys = 0
+    let dayBack = 0 // 12/23 に直した：その日の引けで売る企業の行動のお金は、引けまで戻らない（前は買った直後に戻り、同じ朝の次の買いに2回使えていた＝もうけが大きく出すぎ）。昔の計算にするなら cfg.oldCash
     let dayUse = 0 // その日の寄りに企業の行動へ使ったお金（同じ日の引けで戻る）
     const held = new Set(pos.map(p => p.code))
     const close = (p, price, reason) => {
@@ -570,6 +571,26 @@ function run(P) {
       if (P.evMarginFirst === 'second') evList.sort((a, b) => (mDown(a) ? 0 : 1) - (mDown(b) ? 0 : 1))
       if (P.evDipFirst) evList.sort((a, b) => (r5(a) <= -5 ? 0 : 1) - (r5(b) <= -5 ? 0 : 1))
       if (P.evMarginFirst === 'top') evList.sort((a, b) => (mDown(a) ? 0 : 1) - (mDown(b) ? 0 : 1))
+      // evAlloc（12/23 本人の問い：候補が2つ以上ある夜に、1つに集中するか2つに分けるか）：前の夜の時点で、寄指の上限の値段で株数を決めておく（本番の注文票と同じ。買えなかった分の現金は回さない）。
+      //   'one'＝上から順に使えるだけ（今の本番）／'split'＝上の2つに半分ずつ・余りは上から／'reserve'＝2つ目の100株分を残して1つ目を買う
+      const plan = []
+      for (const phase of P.evAlloc ? ['plan', 'buy'] : ['buy']) {
+      if (phase === 'buy' && P.evAlloc) {
+        let C = cash, nb = buys
+        const L = []
+        for (const a of plan) { if (nb >= P.dayMax || L.some(z => z.code === a.code)) continue; if (Math.min(a.b, cash) >= a.p * 100) { L.push(a); nb++ } }
+        plan.length = 0
+        const lot = v => Math.max(0, Math.floor(v / 100 + 1e-9) * 100)
+        const two = L.slice(0, 2)
+        if (P.evAlloc === 'split' && two.length === 2) for (const a of two) { a.q = lot(Math.min(a.b, cash / 2) / a.p); C -= a.q * a.p }
+        L.forEach((a, k) => {
+          const keep = P.evAlloc === 'reserve' && k === 0 && L[1] && C - L[1].p * 100 >= a.p * 100 ? L[1].p * 100 : 0
+          const add = lot(Math.min(a.b - (a.q || 0) * a.p, C - keep) / a.p)
+          a.q = (a.q || 0) + add; C -= add * a.p
+          a.n = L.length; a.k = k; plan.push(a)
+        })
+        plan.left = C
+      }
       for (const e of evList) {
         if (P.evSkipUp && r5(e) >= P.evSkipUp) continue
         if (buys >= P.dayMax || held.has(e.code)) continue
@@ -602,6 +623,16 @@ function run(P) {
         const lim1 = P.bbCLimit && isBbC(e) ? Math.min(lim0, e.close * P.bbCLimit) : lim0
         // kdayLimit（12/10 本人の問い：エニーカラー）：決算と同じ日の増配だけ寄指の上限を変える（例 1.10。99＝寄成）
         const lim = P.kdayLimit && e.kday && e.kind === 'divup' ? e.close * P.kdayLimit : lim1
+        if (phase === 'plan') {
+          // evHind：'fill'＝寄りで買えない株を前の夜に知っていたとみる（余った現金を次に回せる。気配を見て寄りの直前に入れ替えたときの上限）／'open'＝さらに株数も寄りの値段で決める（いままでの試算とほぼ同じになるかの確かめ用）
+          const bad = !x || x.b.h === x.b.l || x.b.o > lim
+          if (P.evHind && bad) continue
+          const kd = e.kday && e.kind === 'divup' ? P.kdaySize ?? 1 : 1
+          plan.push({ code: e.code, e, p: P.evHind === 'open' ? x.b.o : lim, b: Math.min(maxPos, P.evTurnCap ? stocks[e.code].turn[e.i] * P.evTurnCap / 100 : Infinity) * (P.kindMul?.[e.kday ? 'kday_' + e.kind : e.kind] ?? 1) * kd })
+          continue
+        }
+        const pl = P.evAlloc ? plan.find(a => a.e === e) : null
+        if (P.evAlloc && !pl?.q) continue
         if (!x || x.b.h === x.b.l || (x.b.o > lim && !(P.evPts !== undefined && e.kind === 'buyback'))) continue
         if (P.evMinGap !== undefined && e.kind !== 'split' && x.b.o < e.close * (1 + P.evMinGap / 100)) continue
         // kdayGapMin（12/18 study_kday_hold：決算と同じ日の増配は寄りが +5〜10% の回だけ3つの期間とも強い）：寄りが終値×(1+kdayGapMin%) 未満なら買わない
@@ -639,8 +670,10 @@ function run(P) {
         const usMul = (P.usDownMul && (e.kind === 'buyback' || e.kind === 'divup') && (ixPrev(d) ?? 0) <= (P.usDownCut ?? -2) ? P.usDownMul : 1)
           // soxEvMul（12/20 研究の日→本人と決定で本番）：前の夜（注文票を作る夜）に分かる SOX の20日（sox20(pd)＝前の営業日より前の米国の日まで）が soxEvCut（既定 −10%）以下なら、自社株買い・増配の金額をこの倍に（usMul と重ねがけ）
           * (P.soxEvMul && (e.kind === 'buyback' || e.kind === 'divup') && sox20(pd) <= (P.soxEvCut ?? -10) ? P.soxEvMul : 1)
-        const qty = Math.floor(Math.min(Math.min(P.evPosPct ? equityPrev * P.evPosPct / 100 : maxPos, cap) * usMul, cash) * (P.bbC === 'half' && isBbC(e) ? 0.5 : 1) * (P.kindMul?.[e.kday ? 'kday_' + e.kind : e.kind] ?? 1) * (P.evVol ? Math.min(1, P.evVol / vol20(e)) : 1) * kdayMul / o / 100) * 100
+        let qty = Math.floor(Math.min(Math.min(P.evPosPct ? equityPrev * P.evPosPct / 100 : maxPos, cap) * usMul, cash) * (P.bbC === 'half' && isBbC(e) ? 0.5 : 1) * (P.kindMul?.[e.kday ? 'kday_' + e.kind : e.kind] ?? 1) * (P.evVol ? Math.min(1, P.evVol / vol20(e)) : 1) * kdayMul / o / 100) * 100
+        if (pl) { const ex = Math.max(0, Math.min(Math.floor(pl.q * (usMul - 1) / 100) * 100, Math.floor(plan.left / pl.p / 100) * 100)); plan.left -= ex * pl.p; qty = pl.q + ex }
         if (qty < 100) continue
+        if (pl && globalThis.EVLOG) globalThis.EVLOG.push([d, e.code, e.kind, pl.n, pl.k, (x.b.c / o - 1) * 100, qty * o / equityPrev])
         buys++
         held.add(e.code)
         cash -= qty * o
@@ -649,6 +682,7 @@ function run(P) {
         const kdayHoldIt = P.kdayHold > 1 && e.kday && e.kind === 'divup' && (P.kdayHoldAt === undefined || o >= e.close * (1 + P.kdayHoldAt / 100))
         const holdIt = kdayHoldIt || (P.evHold > 1 && (P.evHoldKinds || ['buyback']).includes(e.kind) && (!P.evHoldGood || e.kind !== 'buyback' || bbScore(e) >= 2))
         if (e.kind !== 'split' && !holdIt) dayUse += qty * o
+        const cash0 = cash
         if (holdIt) pos.push({ track: e.kind, code: e.code, entryDate: d, entry: o, qty, stop: P.evStop ? o * (1 - P.evStop / 100) : 0, target: Infinity, maxDays: kdayHoldIt ? P.kdayHold : P.evHold, held: 0, last: o })
         else if (e.kind === 'split') pos.push({ track: 'split', code: e.code, entryDate: d, entry: o, qty, stop: o * 0.92, target: Infinity, maxDays: 5, held: 0, last: o })
         else if (P.evStop && x.b.l <= o * (1 - P.evStop / 100)) close({ track: e.kind, code: e.code, entry: o, qty }, o * (1 - P.evStop / 100) * (1 - SL), '損切り')
@@ -656,6 +690,8 @@ function run(P) {
         else if (ptsBuy && P.evPtsOpenSell !== undefined && x.b.o >= e.close * (1 + P.evPtsOpenSell / 100)) close({ track: e.kind, code: e.code, entry: o, qty }, x.b.o * (1 - SL), '寄り（PTS で買った分）')
         else if (P.evAmSell && (e.kind === 'buyback' || e.kind === 'divup') && amPx(e.code, d, P.evAmMin) !== null && (P.evAmSell === 'all' || (amPx(e.code, d, P.evAmMin) / o - 1) * 100 <= (P.evAmDip ?? -2))) close({ track: e.kind, code: e.code, entry: o, qty }, amPx(e.code, d, P.evAmMin) * (1 - SL), '途中で売る')
         else close({ track: e.kind, code: e.code, entry: o, qty }, x.b.c, '大引け')
+        if (!P.oldCash && cash > cash0) { dayBack += cash - cash0; cash = cash0 }
+      }
       }
     }
     bnSell('open')
@@ -865,6 +901,7 @@ function run(P) {
         cash -= amt
       }
     }
+    cash += dayBack; dayBack = 0
     const equity = cash + pos.reduce((s, p) => s + p.qty * p.last, 0) + (kd !== undefined ? etfU * bench[kd].c : 0)
     hist.push({ date: d, equity, cash, use: (pos.reduce((a, p) => a + p.qty * p.last, 0) + dayUse) / equity })
     equityPrev = equity
@@ -999,6 +1036,7 @@ if (process.env.REACH) {
   process.exit(0)
 }
 if (process.env.ABL) {
+  if (process.env.EVLOG) globalThis.EVLOG = []
   // 決まりを1つずつ外して、役に立っているかを見る（12/22 夜）：ABL=<WHATIF と同じ JSON> SEEDS=16。10年を1年ずつに切り、毎年いまの元手から始める（元手がふくらんだ後の年に引っぱられないように）。
   // 出力：設定ごとに、年ごとの増減%（順番の平均）と、月ごとの増減（log・順番の平均）。まとめは study_ablation.py
   const NS = Number(process.env.SEEDS) || 16
@@ -1027,6 +1065,7 @@ if (process.env.ABL) {
       }
       years.push(g.reduce((x, v) => x + v, 0) / NS * 100)
     }
+    if (process.env.EVLOG) { writeFileSync(`${process.env.EVLOG}.${w.cfg.evAlloc}.json`, JSON.stringify(globalThis.EVLOG)); globalThis.EVLOG = [] }
     out.push({ name: w.name, trades: Math.round(n / NS), years, dd: years.map((_, i) => { const l = dd.filter(x => x.y === 2016 + i).map(x => x.md); return l.reduce((x, v) => x + v, 0) / l.length }), mon: Object.fromEntries(Object.entries(mon).map(([m, a]) => [m, a.reduce((x, v) => x + v, 0) / a.length * 100])) })
     console.error(w.name)
   }

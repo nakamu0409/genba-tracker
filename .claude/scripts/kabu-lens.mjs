@@ -4232,6 +4232,7 @@ export function paperStep(prev, { date, stocks = {}, cands = [], buybacks = [], 
   // 2b'. 決算後のドリフト（kind: 'pead'。前の営業日に予想を+20%以上上方修正した株を寄りで買い、peadHold 日目の引けで売る。窓が peadGapMax% を超えたら買わない。寄りが前の日の終値より peadGapMin% 以上低ければ買わない＝下げて始まった上方修正は2年とも負け）
   let bbCount = 0
   let peadCount = 0
+  let dayBack = 0 // 12/23 に直した：その日の引けで売るお金は引けまで戻らない（前は同じ朝の次の買いに2回使えていた）
   // evOrder 'mom'：企業の行動は、発表までの20日の騰落の大きい順に買う（2026-11-21 の口座全体の検証で、4つの期間すべて年率が上がった）
   // evOrder 'bbsmall'：取得の割合2%以上で、20日平均の売買代金が3億円未満の自社株買いを先に買う（2026-11-22 本人と決定。本番の注文票と同じ並べ方）
   const bbHot = b => b.kind === 'buyback' && (b.pct ?? 0) >= 2 && (stocks[b.code]?.turnover ?? Infinity) < 3e8 ? 0 : 1
@@ -4272,9 +4273,12 @@ export function paperStep(prev, { date, stocks = {}, cands = [], buybacks = [], 
     } else {
       const pos = open('bb', b.code, b.name || s.name || '', o, qty, { limit, kind: b.kind || 'buyback' })
       // evStopPct があれば、寄値から −evStopPct% の逆指値（2026-11-21 の60分足の検証：−5%なら平均は変わらず、最悪の1回が −13% → −5% に縮む）
+      const cash0 = st.cash
       const evStop = p.evStopPct ? o * (1 - p.evStopPct / 100) : null
       if (evStop && bars.some(x => x.l <= evStop)) close(pos, evStop * (1 - slip), '損切り（場中）')
       else close(pos, bars[bars.length - 1].c, '大引け')
+      dayBack += st.cash - cash0
+      st.cash = cash0
     }
     if (isPead) peadCount++
     else bbCount++
@@ -4495,6 +4499,7 @@ export function paperStep(prev, { date, stocks = {}, cands = [], buybacks = [], 
     st.positions.push(pos)
     lowCount++
   }
+  st.cash += dayBack // 企業の行動を引けで売ったお金が戻る
   // 4b. 連休の前の日の引けで TOPIX 連動ETF（1306）を買い、連休明けの引けで売る（11/21 本人と決定：練習口座で試す。資金の holidayEtfPct% まで、空いている現金だけ）
   if (p.holidayEtfPct > 0 && isPreHoliday(date) && !st.positions.some(x => x.code === '1306')) {
     const etf = stocks['1306']
