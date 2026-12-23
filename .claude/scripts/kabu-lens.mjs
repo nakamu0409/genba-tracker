@@ -5587,7 +5587,7 @@ async function main() {
         r.purpose_add = r.score_with_size < 2 && (r.purpose === 'return' || r.purpose === 'ma') && (r.score_base ?? 0) >= 1
         r.skip = r.score_with_size < 2 && !r.purpose_add
         if (r.purpose_add) r.why = [...(r.why || []), '目的が株主還元（11/27〜：良い条件1つでも買う）']
-        if (r.skip) r.why = [...(r.why || []), r.size_pct === null ? '取得の割合は読めず' : `取得の割合 ${r.size_pct}%（2%未満）`]
+        if (r.skip) r.why = [...(r.why || []), r.size_pct === null ? '取得の割合は読めず' : r.size_pct >= 2 ? `取得の割合は ${r.size_pct}% だが、ほかの良い条件（久しぶり・下げている など）が無い` : `取得の割合 ${r.size_pct}%（2%未満）`]
         else if (bp.pct >= 2) r.why = [...(r.why || []), `取得の割合 ${bp.pct}%（2%以上）`]
         r.expect_pct = r.score_with_size >= 2 ? 0.7 : r.purpose_add ? 0.3 : r.score_with_size === 1 ? 0.36 : -0.06
         // 2026-11-22 本人と決定（本番）：取得の割合2%以上で、20日平均の売買代金が3億円未満の自社株買いは、注文票の一番上に置く（同じ日にいくつも出たら先に買う）
