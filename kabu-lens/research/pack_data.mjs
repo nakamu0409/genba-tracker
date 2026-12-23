@@ -8,7 +8,7 @@ import { createHash } from 'node:crypto'
 const out = process.argv[2]; if (!out) { console.error('使い方: node pack_data.mjs <出力フォルダ>'); process.exit(1) }
 const root = new URL('.', import.meta.url).pathname
 const BIG = ['wide', 'wide_small', 'jq_fins']
-const SMALL = [['irevents2', 'jq_delisted', 'supply_margin'], ['irevents', 'irevents_more', 'irhist', 'irhist_all', 'bb_detail', 'buyback_pdfs', 'div_detail', 'split_detail', 'order_pdfs', 'order_sales', 'jq_master', 'supply_short', 'supply_share', 'kessan', 'tanshin', 'sector']]
+const SMALL = [['irevents2', 'jq_delisted', 'supply_margin'], ['irevents', 'irevents_more', 'irhist', 'irhist_all', 'irhist_small', 'bb_detail', 'buyback_pdfs', 'div_detail', 'split_detail', 'order_pdfs', 'order_sales', 'jq_master', 'supply_short', 'supply_share', 'kessan', 'tanshin', 'sector']]
 // 海外の指数（world/ の下。VIX・S&P500・SOX を口座全体の試算が使う）
 const WORLD = ['GSPC', 'SOX', 'VIX', 'N225', 'DJI', 'IXIC', 'TNX', 'JPYX']
 const CH = 14e6, plan = { files: [] }

@@ -1,7 +1,7 @@
 // 3つの検証（地合い・急騰の押し目の条件・全部入りの口座）で共通に使う、データの読み込みと合図と売買の決まり
 // ・日足は research/wide.json（Yahoo の10年分・約1,400銘柄。今も上場している銘柄だけ＝生き残りの偏りがある）
 // ・比べる相手と地合いは swing/bench1306.json（TOPIX 連動ETF）
-import { readFileSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import { analyze, surgePullback, tickFloor, parseBuybackPdf } from '../../../.claude/scripts/kabu-lens.mjs'
 
 export const SLIP = 0.001
@@ -21,6 +21,14 @@ export function loadAll({ withSwing = true, avoidChase = true, evMinTurn = 1e8, 
   }
   const irev = JSON.parse(readFileSync(new URL('../irevents.json', import.meta.url), 'utf-8'))
   const irh = JSON.parse(readFileSync(new URL('../irhist.json', import.meta.url), 'utf-8'))
+  // 12/24 直した：irhist.json は700銘柄しか無く、残りの約740銘柄では決算の日の企業の行動が「決算と別の日」に混ざっていた。
+  // また「配当」「修正」の行の日も決算の日と数えていて、ふつうの増配まで除いていた。本番（pickEvents）と同じく、決算短信の日だけにする。OLDKD=1 で前の動き
+  if (!process.env.OLDKD) {
+    const all = JSON.parse(readFileSync(new URL('../irhist_all.json', import.meta.url), 'utf-8'))
+    for (const [c, l] of Object.entries(all)) if (l?.length) irh[c] = l.concat(irh[c] || [])
+    for (const f of ['../irhist_small.json']) if (existsSync(new URL(f, import.meta.url))) for (const [c, l] of Object.entries(JSON.parse(readFileSync(new URL(f, import.meta.url), 'utf-8')))) if (l?.length && !irh[c]) irh[c] = l
+    for (const c of Object.keys(irh)) irh[c] = (irh[c] || []).filter(r => /^(1Q|2Q|3Q|4Q|通期)$/.test(r.kind) || /決算短信/.test(r.title))
+  }
   // withOrders（11/25）：受注の開示（fetch_irevents_more.mjs の irevents_more.json）も企業の行動（kind: 'order'）として読む
   if (withOrders) {
     const ir3 = JSON.parse(readFileSync(new URL('../irevents_more.json', import.meta.url), 'utf-8'))
