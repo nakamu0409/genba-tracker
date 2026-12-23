@@ -1591,6 +1591,9 @@ describe('訂正の開示は企業の行動に数えない（11/25）', () => {
     const off = orderPlan({ ...base, scan, settings: { swingOff: true } })
     expect([off.swing.length, off.stale.length, off.events.length]).toEqual([0, 0, o.length])
     expect(off.swing_note).toContain('外した')
+    // 見送りの理由は「目的」の行ではなく、外した条件を出す
+    const sk = orderPlan({ ...base, settings: {}, events: [{ code: '4444', name: 'D', kind: 'buyback', skip: true, why: ['ほかの良い条件が無い', '目的：株主還元・資本効率'] }] })
+    expect(sk.events_skipped[0].why).toBe('ほかの良い条件が無い')
     expect(o.map((x: any) => x.code)).toEqual(['2222', '1111'])
     expect(o[1].qty).toBe(900)
     expect(orderPlan({ ...base, settings: { wakuTrial: false } }).events.map((x: any) => x.code)).toEqual(['2222'])

@@ -4000,7 +4000,7 @@ export function orderPlan({ cash: cn, settings = {}, trades = [], events = [], s
     room = room0
     ;[evOrders, evDropped] = placeEvents()
   }
-  const evSkipped = (events || []).filter(r => r.skip).map(r => ({ code: r.code, name: r.name, why: (r.why || []).slice(-1)[0] || '' }))
+  const evSkipped = (events || []).filter(r => r.skip).map(r => ({ code: r.code, name: r.name, why: (r.why || []).filter(w => !String(w).startsWith('目的：')).slice(-1)[0] || (r.why || []).slice(-1)[0] || '' }))
   // スイング（3・3b）
   let swRows = []
   // 12/23 本人と決定：スイングは本番から外す（settings.swingOff。10年の試算で増え方は同じ・本番は10回で勝ち1回）。候補の記録と練習口座は続ける。戻すときは false
