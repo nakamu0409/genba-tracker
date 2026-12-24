@@ -1684,6 +1684,16 @@ export async function readMonthlySales(row, date) {
   return { rep, prev, error: good ? '前の3か月の前年比がそろわず' : t ? '表の形を読めず' : 'PDF を取れず' }
 }
 /**
+ * 受注は金額をいつもの半分（12/25 本人と決定・試し）。1回ごとの強みが弱く（10年176回 +0.05%、t 0.3）、口座全体の試算で、増え方は減らさずに大きな負けだけ小さくなった。r を書きかえて返す
+ */
+export function halfOrder(r) {
+  if (r.kind !== 'order' || r.skip) return r
+  r.size_mult = 0.5
+  r.grade_how = `金額はいつもの半分（12/25〜 試し）。${r.grade_how || ''}`
+  return r
+}
+
+/**
  * 月次の売上が急に強くなった会社の候補（12/22 本人と決定・試し：金額半分）。m＝{ yoy, prev3, change }。
  * 前年比が前の3か月の平均より +5pt 以上・20日平均の売買代金1億円以上なら、翌朝の寄指（終値×1.02）で買い、同じ日の引成で売る。PTS では買わない（検証していない）
  */
@@ -4354,7 +4364,8 @@ export function paperStep(prev, { date, stocks = {}, cands = [], buybacks = [], 
     const posPct = !isPead && p.evPosPct ? p.evPosPct : p.maxPosPct
     // evTurnCap：企業の行動の1銘柄の金額を、20日平均の売買代金の evTurnCap% までにする（寄りの値段を押し上げないため。2026-11-21 の検証で、500万円では抑えないと成績を大きく見誤る）
     const turnCap = !isPead && p.evTurnCap && s.turnover > 0 ? s.turnover * p.evTurnCap / 100 : Infinity
-    const qty = Math.floor(Math.min(equity0 * posPct / 100, st.cash, turnCap) / o / 100) * 100
+    // orderMul（12/25〜 本番と同じ試し）：受注の金額の倍率
+    const qty = Math.floor(Math.min(equity0 * posPct / 100 * (b.kind === 'order' ? p.orderMul ?? 1 : 1), st.cash, turnCap) / o / 100) * 100
     if (qty < 100) continue
     if (b.kind === 'split' || isPead) {
       // 株式分割・決算後のドリフト：寄りで買い、5営業日後の引けで売る（その日を1日目と数える）
@@ -5806,6 +5817,7 @@ async function main() {
     for (const r of rows) { const pr = ptsRef(r); if (pr) { r.pts_ref = pr; r.why = [`夜の PTS で ${r.close_prov ? `終値+${pr.pct}%` : `${pr.limit.toLocaleString('ja-JP')}円（終値+${pr.pct}%）`}までなら参考の候補・翌日の引けで売る`, ...(r.why || [])] } }
     for (const r of rows) { const v = contentRef(r); if (v) { if (r.close_prov) { delete v.price; delete v.cap } r.content_ref = v; if (r.skip) r.why.splice(1, 0, contentText(v)); else r.why = [...(r.why || []), contentText(v)] } }
     for (const r of rows) if (!r.skip && r.kind !== 'msales') Object.assign(r, contentCapHow({ ...r, ...eventGrade(r) }))
+    for (const r of rows) halfOrder(r)
     for (const r of rows) if (r.waku && !r.skip) r.grade_how = `${r.badge}｜金額はいつもの半分・上限は終値×1.04。${r.grade_how}`
     // 12/9 本人の希望：決算が良い日の増配（試し）には特別な印「★決算増配」を付ける（見出しの頭と grade_how の頭に出る）
     for (const r of rows) if (r.kday_trial && !r.skip) { r.badge = '★決算増配'; r.grade_how = `${r.badge}｜${r.kessan_need_look ? '短信を読めず：中身を見てから。' : ''}${r.grade_how}（上限は終値×1.10、金額はいつもの半分。寄りが終値×1.05 以上なら逆指値で残り半分＝満額。12/18〜 試し）｜決算：${r.kessan_summary || '—'}` }

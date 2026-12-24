@@ -6,7 +6,7 @@ import { isWakuTitle, wakuCheck, parseMonthlyOrderPdf, eventGrade as eventGrade2
   contentCapHow,
   closeProvisional,
   buybackPeriod,
-  parseBuybackPdf, pickReaction, drawdownStop, nikkeiFutBrief, pickYutaiEnd, isPreHoliday, nextTradingDate, crashSignal, worldBrief, parseTanshin, cashNow, healthCheck, prevTradingDate, taxSince, surgePullback, archiveMerge, lowExit, marksOutcomes, mergeMarks, nextDayOutcome, mergeNextDay, parseKabutanFinance, splitFiveMin, paperNew, paperStep, pickSwingToSell, keepEventRow, paperSummary, paperInputOf, paperInputFromFive, paperReplay, isBuybackTitle, tickFloor, tickCeil, pickBuybacks, buybackScore, pickEvents, isDividendUpTitle, isSplitTitle, earningsMomentum, intradayWideDay, mergeIntradayWide, intradayReplay, intradayView, intradayContext, intradayOutcome, mergeIntradayStats, parseDilution, summarizeDilution, afternoonResult, returnCorrelation, candidateRow, signalsReport, consideredOutcome, mergeConsideredStats, summarizeConsideredStats, estimateNextEarnings, parseIrbankHistory, parseMatsuiRanking, parseTdnetList, tagTdnet, kessanOutcome, mergeKessanStats, summarizeKessanStats, classifyKessan, parseKabutanKessanList, businessDaysBetween, parseKabutanEarningsDate, preTradeCheck, analyze, atr, backtest, chaseFeatures, chaseRisk, dipRisk, mergeMoverStats, parseKabutanNews, summarizeMoverStats, ema, evaluateSignal, isTseCode, parseKabutanMovers, parseKabutanRanking, parseKabutanStock, parseYahoo, parseYahooNow, percentRank, rma, rsi, sma, summarize, tradeCard, isMonthlySalesTitle, monthlyReportMonth, parseMonthlySalesTable, monthlySalesChange, monthlySalesEvent, mergeMonthlyReads } from '../../.claude/scripts/kabu-lens.mjs'
+  parseBuybackPdf, halfOrder, pickReaction, drawdownStop, nikkeiFutBrief, pickYutaiEnd, isPreHoliday, nextTradingDate, crashSignal, worldBrief, parseTanshin, cashNow, healthCheck, prevTradingDate, taxSince, surgePullback, archiveMerge, lowExit, marksOutcomes, mergeMarks, nextDayOutcome, mergeNextDay, parseKabutanFinance, splitFiveMin, paperNew, paperStep, pickSwingToSell, keepEventRow, paperSummary, paperInputOf, paperInputFromFive, paperReplay, isBuybackTitle, tickFloor, tickCeil, pickBuybacks, buybackScore, pickEvents, isDividendUpTitle, isSplitTitle, earningsMomentum, intradayWideDay, mergeIntradayWide, intradayReplay, intradayView, intradayContext, intradayOutcome, mergeIntradayStats, parseDilution, summarizeDilution, afternoonResult, returnCorrelation, candidateRow, signalsReport, consideredOutcome, mergeConsideredStats, summarizeConsideredStats, estimateNextEarnings, parseIrbankHistory, parseMatsuiRanking, parseTdnetList, tagTdnet, kessanOutcome, mergeKessanStats, summarizeKessanStats, classifyKessan, parseKabutanKessanList, businessDaysBetween, parseKabutanEarningsDate, preTradeCheck, analyze, atr, backtest, chaseFeatures, chaseRisk, dipRisk, mergeMoverStats, parseKabutanNews, summarizeMoverStats, ema, evaluateSignal, isTseCode, parseKabutanMovers, parseKabutanRanking, parseKabutanStock, parseYahoo, parseYahooNow, percentRank, rma, rsi, sma, summarize, tradeCard, isMonthlySalesTitle, monthlyReportMonth, parseMonthlySalesTable, monthlySalesChange, monthlySalesEvent, mergeMonthlyReads } from '../../.claude/scripts/kabu-lens.mjs'
 
 type Bar = { date: string, o: number, h: number, l: number, c: number, v: number }
 
@@ -1681,6 +1681,18 @@ describe('isMarginFirst・parseKabutanMargin（12/18 試し）', () => {
     const p2 = orderPlan({ cash: cn, settings: { dayTradeMax: 5, evMarginFirst: false }, events: ev, today: '2026-12-18' })
     expect(p2.events.map(o => o.code)).toEqual(['1003', '1001'])
   })
+  it('受注は注文票でも金額をいつもの半分にする（12/25〜 試し）', () => {
+    const cn = { cash: 1000000, pos_cap: 600000, risk_one: 5000, risk_room: 15000 }
+    const row = (o: object) => ({ code: '2001', name: 'K', kind: 'order', close: 1000, limit: 1020, turnover_avg: 1e10, grade_how: 'PTS でも朝の寄指でもよい', ...o })
+    const plan = (e: object) => orderPlan({ cash: cn, settings: { swingOff: true }, trades: [], events: [e], scan: null, earnings: {}, today: '2026-12-24' }).events[0]
+    expect(plan(row({})).qty).toBe(500)
+    const h = halfOrder(row({}))
+    expect(h).toMatchObject({ size_mult: 0.5, grade_how: '金額はいつもの半分（12/25〜 試し）。PTS でも朝の寄指でもよい' })
+    expect(plan(h).qty).toBe(200)
+    expect(halfOrder(row({ kind: 'buyback' })).size_mult).toBeUndefined()
+    expect(halfOrder(row({ skip: true })).size_mult).toBeUndefined()
+  })
+
   it('★決算増配：残り半分を「終値×1.05 以上で 指値 ×1.10」の逆指値で出す（12/18 試し）', () => {
     const cn = { cash: 1000000, risk_one: 3000, pos_cap: 400000, risk_room: 6000, positions_risk: [] }
     const ev = [{ code: '2001', name: 'K', kind: 'kday_divup', kday_trial: true, size_mult: 0.5, close: 1000, limit: 1100, turnover_avg: 1e10 }]
