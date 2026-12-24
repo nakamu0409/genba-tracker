@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 // @ts-expect-error 型定義のない .mjs スクリプト
 import { isWakuTitle, wakuCheck, parseMonthlyOrderPdf, eventGrade as eventGrade2, kdayContent, paperIndex, pickKdayEvents, kdayExpect, revupPct, isOfferingTitle, eventExtraSkip, parseRakutenIpo, buybackPurpose, goingConcernFromText, latestTanshinPdf, parseGoingConcern, isOrderTitle, parseOrderPdf, orderSizeNote, isMonthlyOrderTitle, parseBunbaiPage, expectCheck, orderPlan, isDipFirst, isMarginFirst, parseKabutanMargin, swingEntryVariants, eventExitVariants, liveStudyDay, mergeLiveStudy, below200, buybackPace,
   ptsRef,
+  contentRef,
   buybackPeriod,
   parseBuybackPdf, drawdownStop, nikkeiFutBrief, pickYutaiEnd, isPreHoliday, nextTradingDate, crashSignal, worldBrief, parseTanshin, cashNow, healthCheck, prevTradingDate, taxSince, surgePullback, archiveMerge, lowExit, marksOutcomes, mergeMarks, nextDayOutcome, mergeNextDay, parseKabutanFinance, splitFiveMin, paperNew, paperStep, pickSwingToSell, keepEventRow, paperSummary, paperInputOf, paperInputFromFive, paperReplay, isBuybackTitle, tickFloor, tickCeil, pickBuybacks, buybackScore, pickEvents, isDividendUpTitle, isSplitTitle, earningsMomentum, intradayWideDay, mergeIntradayWide, intradayReplay, intradayView, intradayContext, intradayOutcome, mergeIntradayStats, parseDilution, summarizeDilution, afternoonResult, returnCorrelation, candidateRow, signalsReport, consideredOutcome, mergeConsideredStats, summarizeConsideredStats, estimateNextEarnings, parseIrbankHistory, parseMatsuiRanking, parseTdnetList, tagTdnet, kessanOutcome, mergeKessanStats, summarizeKessanStats, classifyKessan, parseKabutanKessanList, businessDaysBetween, parseKabutanEarningsDate, preTradeCheck, analyze, atr, backtest, chaseFeatures, chaseRisk, dipRisk, mergeMoverStats, parseKabutanNews, summarizeMoverStats, ema, evaluateSignal, isTseCode, parseKabutanMovers, parseKabutanRanking, parseKabutanStock, parseYahoo, parseYahooNow, percentRank, rma, rsi, sma, summarize, tradeCard, isMonthlySalesTitle, monthlyReportMonth, parseMonthlySalesTable, monthlySalesChange, monthlySalesEvent, mergeMonthlyReads } from '../../.claude/scripts/kabu-lens.mjs'
 
@@ -2017,6 +2018,19 @@ describe('夜の候補の A／B／C', () => {
     expect(o.events_skipped[0].why).toBe('割合だけ。夜の PTS で 1,010円までなら参考の候補')
     expect(o.events_pts[0]).toMatchObject({ code: '1111', limit: 1010, qty: 200, why_skip: '割合だけ' })
     expect(orderPlan({ cash, settings: { ptsRef: false }, events: [r], today: '2026-12-24' }).events_pts).toHaveLength(0)
+  })
+
+  it('自社株買いの内容から見た目安（12/24）', () => {
+    const r = { kind: 'buyback', skip: false, close: 1000, limit: 1040, size_pct: 3, pace_pct: 10, purpose: 'return', method: '市場', score_base: 2, period_start: 1 }
+    const v = contentRef(r)!
+    expect(v.pct).toBeCloseTo(5, 0)
+    expect(v.cap).toBe(1040)
+    const small = contentRef({ ...r, size_pct: 0.5, score_base: 1 })!
+    expect(small.pct).toBeLessThan(v.pct)
+    expect(small.cap).toBeGreaterThanOrEqual(1000)
+    expect(contentRef({ ...r, period_start: 45 })!.pct).toBeLessThan(v.pct)
+    expect(contentRef({ ...r, skip: true })!.cap).toBeUndefined()
+    for (const x of [{ kind: 'divup' }, { waku: true }, { offering: true }, { size_pct: null }, { pace_pct: null }, { method: 'ToSTNeT' }]) expect(contentRef({ ...r, ...x })).toBeNull()
   })
 
   it('自社株買いの取得期間と、会社が1日に買う量の目安（12/24）', () => {

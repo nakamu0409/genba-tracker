@@ -1917,6 +1917,23 @@ export function ptsRef(r) {
   return { limit, pct: PTS_REF_PCT, sell: '翌日の引け', pts, over: pts !== null ? pts > limit : null }
 }
 
+/**
+ * 自社株買いの「内容から見た目安」（12/24 本人の希望：内容の大きさを見て PTS でいくらまでか決めたい）。参考。寄指・株数・買う買わないは変えない。
+ * 式：取得の割合・会社の1日の買い・良い条件の数（割合2%以上を足す前）・目的・買い始めるまでの日数から、翌日の引けが終値から何%か。10年647件で作った（research/swing/content_value_buyback.py）
+ * 前だけで作って後で確かめた順位の相関は 前半 0.36／後半 0.43／直近 0.54。目安3〜4%の128件の本当の引けは平均+3.75%。1件ごとのぶれは大きい（上下5%ほど）
+ * cap＝決まりで買うものを PTS で買うときの上限の参考＝目安−0.8%（0〜+4%、寄指より上にはしない）。決まりで見送るものは式より一律+1%が良かったので ptsRef のまま
+ */
+export function contentRef(r) {
+  if (r?.kind !== 'buyback' || r.waku || r.offering || r.third_party || r.out_of_rule || /ToSTNeT|TOB/.test(r.method || '')) return null
+  if (!(r.close > 0) || !(r.size_pct > 0) || !(r.pace_pct > 0) || !r.purpose || r.score_base == null) return null
+  const cl = (x, a, b) => Math.min(b, Math.max(a, x))
+  const pct = 1.555 + 1.334 * Math.log(cl(r.size_pct, 0.3, 12)) + 0.18 * Math.log(cl(r.pace_pct, 0.5, 60)) + 0.622 * r.score_base + (/^(return|ma)$/.test(r.purpose) ? 0.409 : 0) - 2.827 * cl(r.period_start ?? 1, 0, 60) / 30
+  const o = { pct: round(pct, 1), price: tickFloor(r.close * (1 + pct / 100)) }
+  if (!r.skip) { o.cap_pct = round(cl(pct - 0.8, 0, 4), 1); o.cap = Math.min(tickFloor(r.close * (1 + o.cap_pct / 100)), Number(r.limit) || Infinity) }
+  return o
+}
+export const contentText = v => `内容から見た目安：翌日の引け ${v.pct >= 0 ? '+' : ''}${v.pct}%（${v.price.toLocaleString('ja-JP')}円くらい）${v.cap ? `。PTS で買うなら ${v.cap.toLocaleString('ja-JP')}円まで` : ''}（参考）`
+
 /** 会社が1日に買う量の目安（12/24 本人の希望：候補にも出す）：総額を取得期間の営業日で割り、ふだんの売買代金（20日平均）に対する%。総額・期間・売買代金のどれかが無ければ null */
 export function buybackPace(amountOku, days, turnover) {
   if (!(amountOku > 0) || !(days > 0) || !(turnover > 0)) return null
@@ -4011,7 +4028,7 @@ export function orderPlan({ cash: cn, settings = {}, trades = [], events = [], s
       const qty = ok(r.limit) && r.limit > 0 ? lot(Math.min(evCap(r) * (Number(r.size_mult) || 1) * evMul(r), cash) / r.limit) : 0
       if (qty < 100) { dropped.push({ code: r.code, name: r.name, why: cash < r.limit * 100 ? '現金が足りず100株も買えない' : '100株では上限を超える' }); continue }
       cash -= r.limit * qty
-      const o = { code: r.code, name: r.name, kind: r.kind, qty, limit: r.limit, ...(r.limit_note ? { limit_note: r.limit_note } : {}), small_hot: !!r.small_hot, small_company: !!r.small_company, score: r.score ?? null, why: r.why || [], ...(r.grade ? { grade: r.grade, grade_how: r.grade_how, grade_marks: r.grade_marks || [], grade_worries: r.grade_worries || [] } : {}), ...(r.badge ? { badge: r.badge } : {}), ...(r.size_mult ? { size_mult: r.size_mult } : {}), cost: Math.round(r.limit * qty), ...(evMul(r) > 1 ? { sox_mul: SOX_EV_MUL } : {}), ...(r.kind === 'order' ? { order_monthly: !!r.order_monthly, order_amount_oku: r.order_amount_oku ?? null, order_sales_pct: r.order_sales_pct ?? null } : {}) }
+      const o = { code: r.code, name: r.name, kind: r.kind, qty, limit: r.limit, ...(r.limit_note ? { limit_note: r.limit_note } : {}), small_hot: !!r.small_hot, small_company: !!r.small_company, score: r.score ?? null, why: r.why || [], ...(r.content_ref ? { content_ref: r.content_ref } : {}), ...(r.grade ? { grade: r.grade, grade_how: r.grade_how, grade_marks: r.grade_marks || [], grade_worries: r.grade_worries || [] } : {}), ...(r.badge ? { badge: r.badge } : {}), ...(r.size_mult ? { size_mult: r.size_mult } : {}), cost: Math.round(r.limit * qty), ...(evMul(r) > 1 ? { sox_mul: SOX_EV_MUL } : {}), ...(r.kind === 'order' ? { order_monthly: !!r.order_monthly, order_amount_oku: r.order_amount_oku ?? null, order_sales_pct: r.order_sales_pct ?? null } : {}) }
       if (r.kind === 'split') { const risk = Math.round(r.limit * 0.08 * qty); room -= risk; o.split_risk = risk }
       // 12/18 本人と決定（試し）：★決算増配は、寄りが終値×1.05 以上なら満額（残り半分）。「終値×1.05 以上になったら 指値 limit（終値×1.10）で買う」逆指値を朝の前に出す。
       //   10年の口座全体：年率 75.9／94.7／160.5% → 78.8／98.9／170.6%・一番下げ −20.0 → −19.8%（study_combined の kdaySizeHigh 2・kdayHighAt 5）。settings.kdayStrongFull が false なら出さない
@@ -4035,7 +4052,7 @@ export function orderPlan({ cash: cn, settings = {}, trades = [], events = [], s
     room = room0
     ;[evOrders, evDropped] = placeEvents()
   }
-  const evSkipped = (events || []).filter(r => r.skip).map(r => ({ code: r.code, name: r.name, why: ((r.why || []).filter(w => !/^(目的：|夜の PTS|会社の1日の買い)/.test(String(w))).slice(-1)[0] || (r.why || []).slice(-1)[0] || '') + (settings.ptsRef !== false && ptsRef(r) ? `。夜の PTS で ${ptsRef(r).limit.toLocaleString('ja-JP')}円までなら参考の候補` : '') }))
+  const evSkipped = (events || []).filter(r => r.skip).map(r => ({ code: r.code, name: r.name, why: ((r.why || []).filter(w => !/^(目的：|夜の PTS|会社の1日の買い|内容から)/.test(String(w))).slice(-1)[0] || (r.why || []).slice(-1)[0] || '') + (settings.ptsRef !== false && ptsRef(r) ? `。夜の PTS で ${ptsRef(r).limit.toLocaleString('ja-JP')}円までなら参考の候補` : '') }))
   // スイング（3・3b）
   let swRows = []
   // 12/23 本人と決定：スイングは本番から外す（settings.swingOff。10年の試算で増え方は同じ・本番は10回で勝ち1回）。候補の記録と練習口座は続ける。戻すときは false
@@ -4091,7 +4108,7 @@ export function orderPlan({ cash: cn, settings = {}, trades = [], events = [], s
   // 12/24 本人の希望：見送りの自社株買いのうち、夜の PTS で安く買えたら候補になるもの（参考。株数は決まりの注文を出したあとに残る現金で。足りなければ、決まりの注文をやめた場合の株数を qty_alone に）
   const evPts = (events || []).filter(r => !held.has(String(r.code)) && settings.ptsRef !== false).map(r => ({ r, p: ptsRef(r) })).filter(x => x.p).map(({ r, p }) => {
     const q = c => lot(Math.min(evCap(r), Math.max(0, c)) / p.limit)
-    return { code: r.code, name: r.name, kind: r.kind, limit: p.limit, pct: p.pct, sell: p.sell, pts: p.pts, over: p.over, qty: q(cash), qty_alone: q(cash0), size_pct: r.size_pct ?? null, pace_pct: r.pace_pct ?? null, why_skip: (r.why || []).filter(w => !/^(目的：|夜の PTS|会社の1日の買い)/.test(String(w)))[0] || '' }
+    return { code: r.code, name: r.name, kind: r.kind, limit: p.limit, pct: p.pct, sell: p.sell, pts: p.pts, over: p.over, qty: q(cash), qty_alone: q(cash0), size_pct: r.size_pct ?? null, pace_pct: r.pace_pct ?? null, ...(r.content_ref ? { content_ref: r.content_ref } : {}), why_skip: (r.why || []).filter(w => !/^(目的：|夜の PTS|会社の1日の買い|内容から)/.test(String(w)))[0] || '' }
   })
   const swNote = swOff ? 'スイングは本番から外した（12/23〜。候補の記録だけ続ける）' : swRows.length === 0 ? 'スイングの候補なし' : swOrders.length ? null : tooBig === swRows.length - blocked.length ? 'どれも100株で1回の損の上限を超える' : room <= 0 ? '損の合計の空きが無い' : '現金・空きが足りない'
   return { today, stale, sox20: sox ? { ...sox, on: soxOn, note: soxOn ? `SOX の20日が ${sox.pct}%（−10%以下）：自社株買い・増配の株数を ×1.5 にした（NASDAQ の ×1.5 と重ねがけ）` : null } : null, cash_start: cn.cash, room_start: cn.risk_room, risk_one: riskOne, pos_cap: posCap, dd_half: !!cn.dd_half, dd_half_note: cn.dd_half_note ?? null, bunbai: bnOrders, bunbai_dropped: bnDropped, pts_sells: sells, events: evOrders, events_dropped: evDropped, events_skipped: evSkipped, events_pts: evPts, swing: swOrders, swing_candidates: swRows.length, swing_cut_by_filter: swCut.length, swing_blocked_earnings: blocked, swing_ref: swOrders.length ? null : ref, swing_note: swNote, room_left: Math.round(room), cash_left: Math.round(cash) }
@@ -5746,6 +5763,7 @@ async function main() {
     for (const r of rows) { const why = eventExtraSkip(r); if (why) { r.skip = true; r.small_hot = false; r.purpose_add = false; r.why = [...(r.why || []), why] } }
     // 12/24：見送りの自社株買いも、夜の PTS で安く買えるなら参考の候補（why の頭に出すので、夕方の速報の「見送り」の行にも出る）
     for (const r of rows) { const pr = ptsRef(r); if (pr) { r.pts_ref = pr; r.why = [`夜の PTS で ${pr.limit.toLocaleString('ja-JP')}円（終値+${pr.pct}%）までなら参考の候補・翌日の引けで売る`, ...(r.why || [])] } }
+    for (const r of rows) { const v = contentRef(r); if (v) { r.content_ref = v; if (r.skip) r.why.splice(1, 0, contentText(v)); else r.why = [...(r.why || []), contentText(v)] } }
     for (const r of rows) if (!r.skip && r.kind !== 'msales') Object.assign(r, eventGrade(r))
     for (const r of rows) if (r.waku && !r.skip) r.grade_how = `${r.badge}｜金額はいつもの半分・上限は終値×1.04。${r.grade_how}`
     // 12/9 本人の希望：決算が良い日の増配（試し）には特別な印「★決算増配」を付ける（見出しの頭と grade_how の頭に出る）
@@ -5765,10 +5783,11 @@ async function main() {
     for (const r of rows) if (r.waku) r.kind = 'waku'
     // 12/24 本人の希望（17時までに記録帳に）：見送りの自社株買いの PTS の上限を、alerts にそのまま書ける形で出す。終値が今日の分のときだけ（16:46・18:46 の作業が使う）
     const isoD = String(td.date || '').replace(/^(\d{4})-?(\d{2})-?(\d{2})$/, '$1-$2-$3')
-    const pts_refs = rows.filter(r => r.pts_ref && r.close_date === isoD).map(r => ({
+    // 12/24：決まりの候補にも「内容から見た目安」を足す（skip・上限・中身の文は書きかえない）
+    const pts_refs = rows.filter(r => (r.pts_ref || (r.content_ref && !r.skip)) && r.close_date === isoD).map(r => ({
       doc_id: `${isoD}-${r.code}-buyback`,
-      data: { pts_ref: true, skip: true, close: r.close, pts_cap: r.pts_ref.limit, pts_cap_pct: r.pts_ref.pct, content: `取得の割合 ${r.size_pct}%${r.amount_oku ? `・総額 約${r.amount_oku}億円` : ''}${r.period_days ? `・期間 約${r.period_days < 25 ? `${r.period_days}日` : `${Math.round(r.period_days / 30.4)}か月`}` : ''}${r.pace_pct != null ? `・会社の1日の買いはふだんの売買の約${r.pace_pct}%` : ''}` },
-      base: { date: isoD, code: r.code, name: r.name, kind: 'buyback', time: r.time, title: r.title }
+      data: !r.pts_ref ? { close: r.close, content_ref: r.content_ref } : { ...(r.content_ref ? { content_ref: r.content_ref } : {}), pts_ref: true, skip: true, close: r.close, pts_cap: r.pts_ref.limit, pts_cap_pct: r.pts_ref.pct, content: `取得の割合 ${r.size_pct}%${r.amount_oku ? `・総額 約${r.amount_oku}億円` : ''}${r.period_days ? `・期間 約${r.period_days < 25 ? `${r.period_days}日` : `${Math.round(r.period_days / 30.4)}か月`}` : ''}${r.pace_pct != null ? `・会社の1日の買いはふだんの売買の約${r.pace_pct}%` : ''}` },
+      base: { date: isoD, code: r.code, name: r.name, kind: 'buyback', time: r.time, title: r.title, ...(r.skip ? {} : { skip: false, grade: r.grade ?? null, limit: r.limit }) }
     }))
     console.log(JSON.stringify({ date: td.date, total_disclosures: td.total, msales_unread, msales_read, waku_skipped, pts_refs, error: td.error || null, rule: '翌営業日に寄指（limit 以下なら寄りで買う。limit は自社株買い＝終値×1.04（11/27〜。小さめの会社の大きい自社株買い＝small_hot は×1.08）、増配・株式分割・受注＝終値×1.02）。order＝受注（11/25〜。同じ日の引成。いつもの銘柄だけ）。kind: buyback＝自社株買い（同じ日の引成で売る。良い条件＋取得の割合2%以上で2つ以上だけ買い、ほかは skip）、divup＝増配（同じ日の引成）、split＝株式分割（5営業日後の引成）、yutai_end＝株主優待の廃止（記録だけ。skip。11/21〜）。決算と同じ日の発表・立会外の取得は除く。expect_pct＝10年の検証での1回の平均（全体比の%）。small_hot（取得の割合2%以上・20日平均の売買代金3億円未満の自社株買い）を一番上に、あとは expect_pct の大きい順', rows }, null, 2))
     return
