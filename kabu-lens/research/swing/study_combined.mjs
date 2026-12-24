@@ -261,6 +261,7 @@ const OFFER = (() => { const m = {}; for (const f of ['irevents.json', 'irevents
 const offeringNear = (c, d) => (OFFER[c] || []).some(x => Math.abs(new Date(x) - new Date(d)) <= 864e5)
 // bbShortAdd（12/14 本人の問い：ティラドの取得期間が短いのは良いか。study_bb_size：3か月以内は直近 +1.38%、6か月超は3つの期間とも一番弱い）：取得期間が bbShortAdd 日以内なら良い条件を1つ足す
 let BB_SHORT = 0
+let BB_PACE = 0 // bbPaceAdd（12/24）：会社の1日の買いがこの%以上なら良い条件を1つ足す
 // bbLagAdd / bbLagCut（12/22 study_bb_startlag.py）：取得の始まりが発表から何日先か（buyback_pdfs.json の本文）。bbLagAdd 日以内なら良い条件に1つ足す。bbLagCut 日以上先なら買わない
 let BB_LAG = 0, BB_LAGCUT = 0
 const BBLAG = {}
@@ -277,7 +278,7 @@ try {
   }
 } catch {}
 const lagOf = e => BBLAG[`${e.code}|${e.date}`] ?? (e.waku?.lag ?? null)
-const bbScore = e => (BB_LAGCUT && (lagOf(e) ?? -1) >= BB_LAGCUT ? -9 : 0) + (BB_LAG && lagOf(e) !== null && lagOf(e) <= BB_LAG ? 1 : 0) + (e.score ?? 0) + ((BBD[`${e.code}|${e.date}|${e.time}`]?.pct ?? 0) >= 2 ? 1 : 0) + (BB_SHORT && (BBD[`${e.code}|${e.date}|${e.time}`]?.days ?? 999) <= BB_SHORT ? 1 : 0)
+const bbScore = e => (BB_LAGCUT && (lagOf(e) ?? -1) >= BB_LAGCUT ? -9 : 0) + (BB_LAG && lagOf(e) !== null && lagOf(e) <= BB_LAG ? 1 : 0) + (e.score ?? 0) + ((BBD[`${e.code}|${e.date}|${e.time}`]?.pct ?? 0) >= 2 ? 1 : 0) + (BB_SHORT && (BBD[`${e.code}|${e.date}|${e.time}`]?.days ?? 999) <= BB_SHORT ? 1 : 0) + (BB_PACE && (PACE(e) ?? -1) >= BB_PACE ? 1 : 0)
 // bbPurpose（11/27 本人の希望：取得の割合の2%より目的が大事）：自社株買いの PDF（../buyback_pdfs.json）の目的が 株主還元か M&A で、良い条件（e.score、割合を含まない）が1つ以上のものだけ買う（bbSizeRule の代わり）
 let BBP = {}
 try { const { buybackPurpose } = await import('../../../.claude/scripts/kabu-lens.mjs'); const J = JSON.parse(readFileSync(new URL('../buyback_pdfs.json', import.meta.url), 'utf-8')); for (const [k, v] of Object.entries(J)) if (v.text) BBP[k] = buybackPurpose(v.text) } catch { BBP = {} }
@@ -435,6 +436,7 @@ function swingDaysFor(P, d) {
 }
 function run(P) {
   BB_SHORT = P.bbShortAdd || 0
+  BB_PACE = P.bbPaceAdd || 0
   BB_LAG = P.bbLagAdd || 0
   BB_LAGCUT = P.bbLagCut || 0
   SL = SLIP * (P.slipMult ?? 1)
@@ -582,7 +584,9 @@ function run(P) {
       if (P.evDipFirst) evList.sort((a, b) => (r5(a) <= -5 ? 0 : 1) - (r5(b) <= -5 ? 0 : 1))
       // evPaceFirst（12/24 study_bb_pace）：会社の1日の買い（総額÷期間÷売買代金）が evPaceFirst% 以上の自社株買いを先に。evPaceMin：この%より少ないものは買わない（分からないものは買う）
       if (P.evPaceFirst) evList.sort((a, b) => ((PACE(a) ?? -1) >= P.evPaceFirst ? 0 : 1) - ((PACE(b) ?? -1) >= P.evPaceFirst ? 0 : 1))
+      // evPaceTop＝evDipFirst（下げた株が先）より上に置く
       if (P.evPaceMin) for (let q = evList.length - 1; q >= 0; q--) if (evList[q].kind === 'buyback' && (PACE(evList[q]) ?? 99) < P.evPaceMin) evList.splice(q, 1)
+      if (P.evPaceTop) evList.sort((a, b) => ((PACE(a) ?? -1) >= P.evPaceTop ? 0 : 1) - ((PACE(b) ?? -1) >= P.evPaceTop ? 0 : 1))
       if (P.evMarginFirst === 'top') evList.sort((a, b) => (mDown(a) ? 0 : 1) - (mDown(b) ? 0 : 1))
       // evAlloc（12/23 本人の問い：候補が2つ以上ある夜に、1つに集中するか2つに分けるか）：前の夜の時点で、寄指の上限の値段で株数を決めておく（本番の注文票と同じ。買えなかった分の現金は回さない）。
       //   'one'＝上から順に使えるだけ（今の本番）／'split'＝上の2つに半分ずつ・余りは上から／'reserve'＝2つ目の100株分を残して1つ目を買う
@@ -633,7 +637,9 @@ function run(P) {
         const isHot = P.bbLimitHot && e.kind === 'buyback' && (BBD[`${e.code}|${e.date}|${e.time}`]?.pct ?? 0) >= 2 && stocks[e.code].turn[e.i] < 3e8
         const lim0 = isHot ? e.close * P.bbLimitHot : e.kind === 'buyback' && bbL ? e.close * bbL : P.evLimit ? e.close * P.evLimit : e.limit
         // bbCLimit（12/9）：C の自社株買いだけ寄指の上限を変える（例 1.02）
-        const lim1 = P.bbCLimit && isBbC(e) ? Math.min(lim0, e.close * P.bbCLimit) : lim0
+        // evPaceLimit（12/24 本人の案）：[1日の買いの%, 上限の倍]。1日の買いがその%以上の自社株買いは寄指の上限を上げる
+        const limP = P.evPaceLimit && (PACE(e) ?? -1) >= P.evPaceLimit[0] ? Math.max(lim0, e.close * P.evPaceLimit[1]) : lim0
+        const lim1 = P.bbCLimit && isBbC(e) ? Math.min(limP, e.close * P.bbCLimit) : limP
         // kdayLimit（12/10 本人の問い：エニーカラー）：決算と同じ日の増配だけ寄指の上限を変える（例 1.10。99＝寄成）
         const lim = P.kdayLimit && e.kday && e.kind === 'divup' ? e.close * P.kdayLimit : lim1
         if (phase === 'plan') {
@@ -683,7 +689,9 @@ function run(P) {
         const usMul = (P.usDownMul && (e.kind === 'buyback' || e.kind === 'divup') && (ixPrev(d) ?? 0) <= (P.usDownCut ?? -2) ? P.usDownMul : 1)
           // soxEvMul（12/20 研究の日→本人と決定で本番）：前の夜（注文票を作る夜）に分かる SOX の20日（sox20(pd)＝前の営業日より前の米国の日まで）が soxEvCut（既定 −10%）以下なら、自社株買い・増配の金額をこの倍に（usMul と重ねがけ）
           * (P.soxEvMul && (e.kind === 'buyback' || e.kind === 'divup') && sox20(pd) <= (P.soxEvCut ?? -10) ? P.soxEvMul : 1)
-        let qty = Math.floor(Math.min(Math.min(P.evPosPct ? equityPrev * P.evPosPct / 100 : maxPos, cap) * usMul, cash) * (P.bbC === 'half' && isBbC(e) ? 0.5 : 1) * (P.kindMul?.[e.kday ? 'kday_' + e.kind : e.kind] ?? 1) * (P.evVol ? Math.min(1, P.evVol / vol20(e)) : 1) * kdayMul / o / 100) * 100
+        // evPaceMul（12/24 本人の案）：[[下限%, 上限%, 金額の倍], …]。会社の1日の買いで自社株買いの金額を変える（現金の範囲で）
+        const pcv = P.evPaceMul ? PACE(e) : null, paceMul = pcv === null ? 1 : (P.evPaceMul.find(m => pcv >= m[0] && pcv < m[1])?.[2] ?? 1)
+        let qty = Math.floor(Math.min(Math.min((P.evPosPct ? equityPrev * P.evPosPct / 100 : maxPos) * paceMul, cap) * usMul, cash) * (P.bbC === 'half' && isBbC(e) ? 0.5 : 1) * (P.kindMul?.[e.kday ? 'kday_' + e.kind : e.kind] ?? 1) * (P.evVol ? Math.min(1, P.evVol / vol20(e)) : 1) * kdayMul / o / 100) * 100
         if (pl) { const ex = Math.max(0, Math.min(Math.floor(pl.q * (usMul - 1) / 100) * 100, Math.floor(plan.left / pl.p / 100) * 100)); plan.left -= ex * pl.p; qty = pl.q + ex }
         if (qty < 100) continue
         if (pl && globalThis.EVLOG) globalThis.EVLOG.push([d, e.code, e.kind, pl.n, pl.k, (x.b.c / o - 1) * 100, qty * o / equityPrev])
