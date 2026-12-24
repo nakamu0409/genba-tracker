@@ -4035,7 +4035,7 @@ export function orderPlan({ cash: cn, settings = {}, trades = [], events = [], s
     room = room0
     ;[evOrders, evDropped] = placeEvents()
   }
-  const evSkipped = (events || []).filter(r => r.skip).map(r => ({ code: r.code, name: r.name, why: (r.why || []).filter(w => !/^(目的：|夜の PTS|会社の1日の買い)/.test(String(w))).slice(-1)[0] || (r.why || []).slice(-1)[0] || '' }))
+  const evSkipped = (events || []).filter(r => r.skip).map(r => ({ code: r.code, name: r.name, why: ((r.why || []).filter(w => !/^(目的：|夜の PTS|会社の1日の買い)/.test(String(w))).slice(-1)[0] || (r.why || []).slice(-1)[0] || '') + (settings.ptsRef !== false && ptsRef(r) ? `。夜の PTS で ${ptsRef(r).limit.toLocaleString('ja-JP')}円までなら参考の候補` : '') }))
   // スイング（3・3b）
   let swRows = []
   // 12/23 本人と決定：スイングは本番から外す（settings.swingOff。10年の試算で増え方は同じ・本番は10回で勝ち1回）。候補の記録と練習口座は続ける。戻すときは false

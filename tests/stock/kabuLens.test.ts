@@ -2014,6 +2014,7 @@ describe('夜の候補の A／B／C', () => {
     const o = orderPlan({ cash, events: [r], today: '2026-12-24' })
     expect(o.events).toHaveLength(0)
     expect(o.cash_left).toBe(300000)
+    expect(o.events_skipped[0].why).toBe('割合だけ。夜の PTS で 1,010円までなら参考の候補')
     expect(o.events_pts[0]).toMatchObject({ code: '1111', limit: 1010, qty: 200, why_skip: '割合だけ' })
     expect(orderPlan({ cash, settings: { ptsRef: false }, events: [r], today: '2026-12-24' }).events_pts).toHaveLength(0)
   })
