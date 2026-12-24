@@ -2553,6 +2553,23 @@ export async function fetchFinance(code) {
   return parseKabutanFinance(await fetchText(`https://kabutan.jp/stock/finance?code=${encodeURIComponent(code)}`))
 }
 
+/** 今日が決算の反応の日か。rowsPrev＝前の営業日、rowsToday＝今日の適時開示（parseTdnetList の rows）。決算短信が前の営業日の15時以降か今日に出ていれば {date, time, title}、無ければ null */
+export function pickReaction(code, prevDate, rowsPrev, today, rowsToday) {
+  const hit = (rows, from) => (rows || []).find(r => r.code === code && r.time >= from && r.tags?.includes('EARNINGS') && !/訂正/.test(r.title || ''))
+  const t = hit(rowsToday, '00:00')
+  if (t) return { date: today, time: t.time, title: t.title }
+  const p = hit(rowsPrev, '15:00')
+  return p ? { date: prevDate, time: p.time, title: p.title } : null
+}
+/** TDnet を見て pickReaction を返す。前の営業日の一覧が取れなければ {error} */
+export async function fetchReaction(code, today) {
+  const prev = prevTradingDate(today)
+  const get = d => fetchTdnet(d.replace(/-/g, ''), { codes: [code] }).catch(e => ({ error: e.message, rows: [] }))
+  const [a, b] = await Promise.all([get(prev), get(today)])
+  // 今日の一覧は、まだ1件も無い朝は取れないことがあるので、エラーにしない
+  return pickReaction(code, prev, a.rows, today, b.rows) || (a.error ? { error: a.error } : null)
+}
+
 /** 次の決算発表日。株探に予定日があればそれ、無ければ IR BANK の過去の発表日から見積もる */
 export async function fetchNextEarnings(code, today = new Date(Date.now() + 9 * 3600e3).toISOString().slice(0, 10)) {
   try {
@@ -4943,7 +4960,8 @@ export async function miteReport(code, { price = null, state = null, stats = {},
         correlations.push({ code: pos.code, name: pos.name, corr: null })
       }
     }
-    kau = preTradeCheck({ code, price: px, atr: pk.volatility.atr, regime: pk.regime, overheat: pk.overheat.score, today, earningsDate: ne?.date || null, earningsEstimated: ne?.estimated, dilution: dl, settings: state.settings, positions: state.positions, buysToday: state.buysToday, own: state.own, ownBuys: state.ownBuys, correlations })
+    const reaction = await fetchReaction(code, today)
+    kau = preTradeCheck({ code, price: px, atr: pk.volatility.atr, regime: pk.regime, overheat: pk.overheat.score, today, earningsDate: ne?.date || null, earningsEstimated: ne?.estimated, dilution: dl, settings: state.settings, positions: state.positions, buysToday: state.buysToday, own: state.own, reaction, correlations })
   }
   const pc = v => (ok(v) ? `${v > 0 ? '+' : ''}${v}%` : '—')
   const fq = lg.fundamentals?.quarter
@@ -5048,16 +5066,6 @@ export function preTradeCheck(a) {
   if (ok(lossLimit) && riskPerShare > 0) caps.push(['損失の上限', Math.floor(lossLimit / riskPerShare)])
   if (ok(posLimit) && price > 0) caps.push(['1銘柄の上限', Math.floor(posLimit / price)])
   if (ok(st.cash) && price > 0) caps.push(['現金', Math.floor(st.cash / price)])
-  // 12/24 本人と決定：本人の判断（決まりの外）の買いは、1銘柄の金額の上限（settings.ownCapJpy）と、買い足し1回まで。a.own が false（決まりの候補）なら見ない。放置（frozen）の分は数えない
-  const ownCap = Number(st.ownCapJpy) || 0
-  const own = ownCap > 0 && a.own !== false
-  if (own && price > 0) {
-    const has = (a.positions || []).filter(x => x.code === a.code && !x.frozen).reduce((q, x) => q + (Number(x.entry) || 0) * (Number(x.qty) || 0), 0)
-    const room = Math.max(0, ownCap - has)
-    caps.push(['決まりの外の1銘柄の上限', Math.floor(room / price)])
-    if (room < price * 100) blocks.push(`決まりの外の買いの上限：1銘柄 ${ownCap.toLocaleString('ja-JP')}円まで${has ? `（すでに ${Math.round(has).toLocaleString('ja-JP')}円 分）` : ''}。100株で ${Math.round(price * 100).toLocaleString('ja-JP')}円 になり、上限を超える（12/24決定）`)
-    if (Number(a.ownBuys) >= 2) blocks.push(`買い足しの上限：この銘柄は決まりの外で、もう ${a.ownBuys}回 買っている（最初の1回と買い足し1回まで。12/24決定）`)
-  }
   caps.sort((x, y) => x[1] - y[1])
 
   const dds = drawdownStop(st)
@@ -5112,6 +5120,9 @@ export function preTradeCheck(a) {
     else if (n >= 1 && n <= 3) warnings.push(`決算が近い：${a.earningsDate}${est}（${n}営業日後）。買ってよい（10年の検証で、買って2〜4日目に決算が来るスイングはほかと同じか良かった）。ただし${n === 1 ? '明日の場中の発表なら明日が反応の日。' : ''}決算の日に大きく動き、損切りを飛び越えることがある`)
     else if (a.earningsEstimated && n > 3 && n <= 8) warnings.push(`決算が近いかもしれない：見込みは ${a.earningsDate}（${n}営業日後）。正式な日付を確認を`)
   } else if (!a.earningsDate) warnings.push('決算発表予定日は確認できず。自分で確認を')
+  // 12/25 本人と決定：前の営業日の15時以降か今日に決算短信が出ていたら、今日が反応の日（予定日だけでは、発表の次の日を止められなかった）。a.own が false（決まりの候補。★決算増配など）なら見ない
+  if (a.reaction?.error) warnings.push(`決算の反応の日かを確認できず（${a.reaction.error}）。前の日の15時以降に決算が出ていないか確認を`)
+  else if (a.reaction?.date && a.own !== false && !blocks.some(b => b.startsWith('決算の日'))) blocks.push(`決算の反応の日：${a.reaction.date} ${a.reaction.time} に「${a.reaction.title}」が出た。買う日が反応の日の候補は10年の検証で平均マイナス。今日は新しく買わない（11/21決定）`)
   const dl = a.dilution
   if (dl && (dl.has_ms_1y || dl.third_party_1y?.length)) {
     if (dl.recent_heavy?.length || dl.recent_done?.length) {
@@ -6102,7 +6113,8 @@ async function main() {
         correlations.push({ code: pos.code, name: pos.name, corr: null })
       }
     }
-    const res = preTradeCheck({ code, price, atr: pk.volatility.atr, regime: pk.regime, overheat: pk.overheat.score, today, earningsDate: ne?.date || null, earningsEstimated: ne?.estimated, dilution, settings: state.settings, positions: state.positions, buysToday: state.buysToday, own: state.own, ownBuys: state.ownBuys, correlations })
+    const reaction = await fetchReaction(code, today)
+    const res = preTradeCheck({ code, price, atr: pk.volatility.atr, regime: pk.regime, overheat: pk.overheat.score, today, earningsDate: ne?.date || null, earningsEstimated: ne?.estimated, dilution, settings: state.settings, positions: state.positions, buysToday: state.buysToday, own: state.own, reaction, correlations })
     console.log(JSON.stringify({ code, name: d.name, as_of: pk.date_jst, last_close: pk.candle.close, regime: pk.regime, score: pk.scores.long, overheat: pk.overheat.score, buy_candidate: pk.buy_candidate, ...res, earnings_source: ne?.source || null }, null, 2))
     return
   }

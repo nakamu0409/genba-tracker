@@ -12,7 +12,7 @@ argument-hint: <銘柄コード> <買う値段>（例: 7203 3100）
    - `trades`: status が open のもの（保有中）。code, name, entry, last, qty, stop, style（day はその日のうちに売るデイトレ。上限に数えない）。date が今日（日本時間）の記録の数が「今日すでに買った回数」。`frozen: true`（本人が「放置する」と決めた保有）は positions に入れない（銘柄数・相関・買い増しの判定に数えない）
 2. 次の形のファイルを作る（スクラッチパッドに置く）:
    `{"settings": {capital, cash, riskPct, maxPosPct, maxPositions, maxOpenRiskMult, dayTradeMax, capitalPeak, ddStopPct, ddHalfPct}, "positions": [{code, name, entry, last, qty, stop, style}], "buysToday": <回数>}`（maxOpenRiskMult があれば、銘柄数ではなく「持ち越す株の損切りまでの損の合計」で上限を決める）
-   - 12/24〜 `settings` に ownCapJpy（決まりの外の1銘柄の上限。settings/main にある）も入れる。その晩の注文票・夕方の速報の「買う候補」に無い銘柄は決まりの外。注文票の候補なら `"own": false` を足す。決まりの外なら `"ownBuys"` に、今その銘柄を何回に分けて買っているか（記録を1件にまとめていても、約定の回数で。分からなければ1回だけ聞く）を入れる。positions には放置の印 frozen もそのまま入れる。
+   - 12/25〜 その晩の注文票・夕方の速報の「買う候補」にある銘柄なら、状態ファイルに `"own": false` を足す（★決算増配など、決算の反応の日でも買う決まりがあるため）。無い銘柄は何も足さない（決算の反応の日なら自動で止まる）。
    今日の買いの回数が記録帳から分からないとき（記録していない売買がありそうなとき）は、本人に「今日は何回買いましたか」と1回だけ聞く。
 3. `node .claude/scripts/kabu-lens.mjs --check <コード> <買う値段> --state <そのファイル>` を実行する。
 4. 結果を次の順で伝える。

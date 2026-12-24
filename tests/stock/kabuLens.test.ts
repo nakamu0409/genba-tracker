@@ -6,7 +6,7 @@ import { isWakuTitle, wakuCheck, parseMonthlyOrderPdf, eventGrade as eventGrade2
   contentCapHow,
   closeProvisional,
   buybackPeriod,
-  parseBuybackPdf, drawdownStop, nikkeiFutBrief, pickYutaiEnd, isPreHoliday, nextTradingDate, crashSignal, worldBrief, parseTanshin, cashNow, healthCheck, prevTradingDate, taxSince, surgePullback, archiveMerge, lowExit, marksOutcomes, mergeMarks, nextDayOutcome, mergeNextDay, parseKabutanFinance, splitFiveMin, paperNew, paperStep, pickSwingToSell, keepEventRow, paperSummary, paperInputOf, paperInputFromFive, paperReplay, isBuybackTitle, tickFloor, tickCeil, pickBuybacks, buybackScore, pickEvents, isDividendUpTitle, isSplitTitle, earningsMomentum, intradayWideDay, mergeIntradayWide, intradayReplay, intradayView, intradayContext, intradayOutcome, mergeIntradayStats, parseDilution, summarizeDilution, afternoonResult, returnCorrelation, candidateRow, signalsReport, consideredOutcome, mergeConsideredStats, summarizeConsideredStats, estimateNextEarnings, parseIrbankHistory, parseMatsuiRanking, parseTdnetList, tagTdnet, kessanOutcome, mergeKessanStats, summarizeKessanStats, classifyKessan, parseKabutanKessanList, businessDaysBetween, parseKabutanEarningsDate, preTradeCheck, analyze, atr, backtest, chaseFeatures, chaseRisk, dipRisk, mergeMoverStats, parseKabutanNews, summarizeMoverStats, ema, evaluateSignal, isTseCode, parseKabutanMovers, parseKabutanRanking, parseKabutanStock, parseYahoo, parseYahooNow, percentRank, rma, rsi, sma, summarize, tradeCard, isMonthlySalesTitle, monthlyReportMonth, parseMonthlySalesTable, monthlySalesChange, monthlySalesEvent, mergeMonthlyReads } from '../../.claude/scripts/kabu-lens.mjs'
+  parseBuybackPdf, pickReaction, drawdownStop, nikkeiFutBrief, pickYutaiEnd, isPreHoliday, nextTradingDate, crashSignal, worldBrief, parseTanshin, cashNow, healthCheck, prevTradingDate, taxSince, surgePullback, archiveMerge, lowExit, marksOutcomes, mergeMarks, nextDayOutcome, mergeNextDay, parseKabutanFinance, splitFiveMin, paperNew, paperStep, pickSwingToSell, keepEventRow, paperSummary, paperInputOf, paperInputFromFive, paperReplay, isBuybackTitle, tickFloor, tickCeil, pickBuybacks, buybackScore, pickEvents, isDividendUpTitle, isSplitTitle, earningsMomentum, intradayWideDay, mergeIntradayWide, intradayReplay, intradayView, intradayContext, intradayOutcome, mergeIntradayStats, parseDilution, summarizeDilution, afternoonResult, returnCorrelation, candidateRow, signalsReport, consideredOutcome, mergeConsideredStats, summarizeConsideredStats, estimateNextEarnings, parseIrbankHistory, parseMatsuiRanking, parseTdnetList, tagTdnet, kessanOutcome, mergeKessanStats, summarizeKessanStats, classifyKessan, parseKabutanKessanList, businessDaysBetween, parseKabutanEarningsDate, preTradeCheck, analyze, atr, backtest, chaseFeatures, chaseRisk, dipRisk, mergeMoverStats, parseKabutanNews, summarizeMoverStats, ema, evaluateSignal, isTseCode, parseKabutanMovers, parseKabutanRanking, parseKabutanStock, parseYahoo, parseYahooNow, percentRank, rma, rsi, sma, summarize, tradeCard, isMonthlySalesTitle, monthlyReportMonth, parseMonthlySalesTable, monthlySalesChange, monthlySalesEvent, mergeMonthlyReads } from '../../.claude/scripts/kabu-lens.mjs'
 
 type Bar = { date: string, o: number, h: number, l: number, c: number, v: number }
 
@@ -514,17 +514,18 @@ describe('買う前チェック', () => {
   const settings = { capital: 400000, cash: 150000, riskPct: 2, maxPosPct: 40, maxPositions: 3, dayTradeMax: 2 }
   const base = { code: '7203', price: 1000, atr: 20, regime: 'TREND_UP', overheat: 10, today: '2026-11-17', earningsDate: '2027-02-05', settings, positions: [], buysToday: 0 }
 
-  it('決まりの外の買いは、1銘柄の金額の上限と買い足し1回までで止める（12/24〜）', () => {
-    const s = { ...settings, cash: 900000, capital: 2000000, ownCapJpy: 120000 }
-    const own = (o: object) => preTradeCheck({ ...base, settings: s, ...o })
-    expect(own({})).toMatchObject({ ok: true, shares_100_unit: 100, limited_by: '決まりの外の1銘柄の上限' })
-    expect(own({ own: false }).shares_100_unit).toBeGreaterThan(100)
-    expect(own({ price: 1300 }).blocks.join()).toContain('決まりの外の買いの上限')
-    const pos = [{ code: '7203', entry: 990, last: 1000, qty: 100, stop: 960, style: 'day' }]
-    expect(own({ positions: pos }).blocks.join()).toContain('すでに 99,000円')
-    expect(own({ positions: [{ ...pos[0], frozen: true }] }).blocks.join()).not.toContain('決まりの外の買いの上限')
-    expect(own({ ownBuys: 2 }).blocks.join()).toContain('買い足しの上限')
-    expect(own({ ownBuys: 1 }).ok).toBe(true)
+  it('前の営業日の15時以降か今日に決算が出ていたら、反応の日として止める（12/25〜）', () => {
+    const e = (code: string, time: string, title = '第3四半期決算短信', tags = ['EARNINGS']) => ({ code, time, title, tags })
+    const pick = (prev: object[], today: object[] = []) => pickReaction('7203', '2026-11-16', prev, '2026-11-17', today)
+    expect(pick([e('7203', '16:00')])).toMatchObject({ date: '2026-11-16', time: '16:00' })
+    expect(pick([], [e('7203', '11:00')])).toMatchObject({ date: '2026-11-17' })
+    expect(pick([e('7203', '14:00'), e('7201', '16:00'), e('7203', '16:00', '業績予想の修正', ['REVISION']), e('7203', '16:00', '（訂正）決算短信')])).toBeNull()
+    const reaction = pick([e('7203', '16:00')])
+    expect(preTradeCheck({ ...base, reaction }).blocks.join()).toContain('決算の反応の日')
+    expect(preTradeCheck({ ...base, reaction, own: false }).ok).toBe(true)
+    const er = preTradeCheck({ ...base, reaction: { error: '404' } })
+    expect(er.ok).toBe(true)
+    expect(er.warnings.join()).toContain('反応の日かを確認できず')
   })
 
   it('損切りと株数を、損失の上限・1銘柄の上限・現金のいちばん厳しいもので決める', () => {
