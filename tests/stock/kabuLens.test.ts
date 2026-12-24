@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest'
 import { isWakuTitle, wakuCheck, parseMonthlyOrderPdf, eventGrade as eventGrade2, kdayContent, paperIndex, pickKdayEvents, kdayExpect, revupPct, isOfferingTitle, eventExtraSkip, parseRakutenIpo, buybackPurpose, goingConcernFromText, latestTanshinPdf, parseGoingConcern, isOrderTitle, parseOrderPdf, orderSizeNote, isMonthlyOrderTitle, parseBunbaiPage, expectCheck, orderPlan, isDipFirst, isMarginFirst, parseKabutanMargin, swingEntryVariants, eventExitVariants, liveStudyDay, mergeLiveStudy, below200, buybackPace,
   ptsRef,
   contentRef,
+  contentCapHow,
   buybackPeriod,
   parseBuybackPdf, drawdownStop, nikkeiFutBrief, pickYutaiEnd, isPreHoliday, nextTradingDate, crashSignal, worldBrief, parseTanshin, cashNow, healthCheck, prevTradingDate, taxSince, surgePullback, archiveMerge, lowExit, marksOutcomes, mergeMarks, nextDayOutcome, mergeNextDay, parseKabutanFinance, splitFiveMin, paperNew, paperStep, pickSwingToSell, keepEventRow, paperSummary, paperInputOf, paperInputFromFive, paperReplay, isBuybackTitle, tickFloor, tickCeil, pickBuybacks, buybackScore, pickEvents, isDividendUpTitle, isSplitTitle, earningsMomentum, intradayWideDay, mergeIntradayWide, intradayReplay, intradayView, intradayContext, intradayOutcome, mergeIntradayStats, parseDilution, summarizeDilution, afternoonResult, returnCorrelation, candidateRow, signalsReport, consideredOutcome, mergeConsideredStats, summarizeConsideredStats, estimateNextEarnings, parseIrbankHistory, parseMatsuiRanking, parseTdnetList, tagTdnet, kessanOutcome, mergeKessanStats, summarizeKessanStats, classifyKessan, parseKabutanKessanList, businessDaysBetween, parseKabutanEarningsDate, preTradeCheck, analyze, atr, backtest, chaseFeatures, chaseRisk, dipRisk, mergeMoverStats, parseKabutanNews, summarizeMoverStats, ema, evaluateSignal, isTseCode, parseKabutanMovers, parseKabutanRanking, parseKabutanStock, parseYahoo, parseYahooNow, percentRank, rma, rsi, sma, summarize, tradeCard, isMonthlySalesTitle, monthlyReportMonth, parseMonthlySalesTable, monthlySalesChange, monthlySalesEvent, mergeMonthlyReads } from '../../.claude/scripts/kabu-lens.mjs'
 
@@ -2030,6 +2031,12 @@ describe('夜の候補の A／B／C', () => {
     expect(small.cap).toBeGreaterThanOrEqual(1000)
     expect(contentRef({ ...r, period_start: 45 })!.pct).toBeLessThan(v.pct)
     expect(contentRef({ ...r, skip: true })!.cap).toBeUndefined()
+    const sv = contentCapHow({ ...r, content_ref: small, grade: 'A', grade_how: '夜の PTS で上限まで買ってよい' })
+    expect(sv.pts_cap).toBe(small.cap)
+    expect(sv.limit).toBe(1040)
+    expect(sv.grade_how).toContain(`${small.cap!.toLocaleString('ja-JP')}円まで`)
+    expect(contentCapHow({ ...r, content_ref: small, grade: 'C', grade_how: 'x' }).grade_how).toBe('x')
+    expect(contentCapHow({ ...r, content_ref: null, grade: 'A', grade_how: 'x' }).grade_how).toBe('x')
     for (const x of [{ kind: 'divup' }, { waku: true }, { offering: true }, { size_pct: null }, { pace_pct: null }, { method: 'ToSTNeT' }]) expect(contentRef({ ...r, ...x })).toBeNull()
   })
 

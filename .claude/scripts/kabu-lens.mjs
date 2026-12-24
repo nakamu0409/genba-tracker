@@ -1932,7 +1932,17 @@ export function contentRef(r) {
   if (!r.skip) { o.cap_pct = round(cl(pct - 0.8, 0, 4), 1); o.cap = Math.min(tickFloor(r.close * (1 + o.cap_pct / 100)), Number(r.limit) || Infinity) }
   return o
 }
-export const contentText = v => `内容から見た目安：翌日の引け ${v.pct >= 0 ? '+' : ''}${v.pct}%（${v.price.toLocaleString('ja-JP')}円くらい）${v.cap ? `。PTS で買うなら ${v.cap.toLocaleString('ja-JP')}円まで` : ''}（参考）`
+/**
+ * 12/24 本人と決定（試し）：決まりで買う自社株買いを発表の夜の PTS で買うときの上限は、寄指の値段ではなく内容の目安（contentRef の cap）まで。
+ * A・B だけ（C は今までどおり PTS で買わない）。朝の寄指・株数・売り方は変えない。目安が出せないとき（中身を読めない・題名のちがう自社株買い）は今までどおり。CONTENT_PTS_CAP を false にすると前の決まりに戻る
+ */
+export const CONTENT_PTS_CAP = true
+export function contentCapHow(r) {
+  const v = r.content_ref
+  if (!CONTENT_PTS_CAP || !v?.cap || !['A', 'B'].includes(r.grade)) return r
+  return { ...r, pts_cap: v.cap, pts_cap_pct: v.cap_pct, grade_how: `夜の PTS は ${v.cap.toLocaleString('ja-JP')}円まで（内容から決めた上限・試し。これより高ければ買わず、朝の寄指を待つ）` }
+}
+export const contentText = v => `内容から見た目安：翌日の引け ${v.pct >= 0 ? '+' : ''}${v.pct}%（${v.price.toLocaleString('ja-JP')}円くらい）${v.cap ? `。夜の PTS の上限 ${v.cap.toLocaleString('ja-JP')}円` : '（参考）'}`
 
 /** 会社が1日に買う量の目安（12/24 本人の希望：候補にも出す）：総額を取得期間の営業日で割り、ふだんの売買代金（20日平均）に対する%。総額・期間・売買代金のどれかが無ければ null */
 export function buybackPace(amountOku, days, turnover) {
@@ -4028,7 +4038,7 @@ export function orderPlan({ cash: cn, settings = {}, trades = [], events = [], s
       const qty = ok(r.limit) && r.limit > 0 ? lot(Math.min(evCap(r) * (Number(r.size_mult) || 1) * evMul(r), cash) / r.limit) : 0
       if (qty < 100) { dropped.push({ code: r.code, name: r.name, why: cash < r.limit * 100 ? '現金が足りず100株も買えない' : '100株では上限を超える' }); continue }
       cash -= r.limit * qty
-      const o = { code: r.code, name: r.name, kind: r.kind, qty, limit: r.limit, ...(r.limit_note ? { limit_note: r.limit_note } : {}), small_hot: !!r.small_hot, small_company: !!r.small_company, score: r.score ?? null, why: r.why || [], ...(r.content_ref ? { content_ref: r.content_ref } : {}), ...(r.grade ? { grade: r.grade, grade_how: r.grade_how, grade_marks: r.grade_marks || [], grade_worries: r.grade_worries || [] } : {}), ...(r.badge ? { badge: r.badge } : {}), ...(r.size_mult ? { size_mult: r.size_mult } : {}), cost: Math.round(r.limit * qty), ...(evMul(r) > 1 ? { sox_mul: SOX_EV_MUL } : {}), ...(r.kind === 'order' ? { order_monthly: !!r.order_monthly, order_amount_oku: r.order_amount_oku ?? null, order_sales_pct: r.order_sales_pct ?? null } : {}) }
+      const o = { code: r.code, name: r.name, kind: r.kind, qty, limit: r.limit, ...(r.limit_note ? { limit_note: r.limit_note } : {}), small_hot: !!r.small_hot, small_company: !!r.small_company, score: r.score ?? null, why: r.why || [], ...(r.content_ref ? { content_ref: r.content_ref } : {}), ...(r.pts_cap ? { pts_cap: r.pts_cap } : {}), ...(r.grade ? { grade: r.grade, grade_how: r.grade_how, grade_marks: r.grade_marks || [], grade_worries: r.grade_worries || [] } : {}), ...(r.badge ? { badge: r.badge } : {}), ...(r.size_mult ? { size_mult: r.size_mult } : {}), cost: Math.round(r.limit * qty), ...(evMul(r) > 1 ? { sox_mul: SOX_EV_MUL } : {}), ...(r.kind === 'order' ? { order_monthly: !!r.order_monthly, order_amount_oku: r.order_amount_oku ?? null, order_sales_pct: r.order_sales_pct ?? null } : {}) }
       if (r.kind === 'split') { const risk = Math.round(r.limit * 0.08 * qty); room -= risk; o.split_risk = risk }
       // 12/18 本人と決定（試し）：★決算増配は、寄りが終値×1.05 以上なら満額（残り半分）。「終値×1.05 以上になったら 指値 limit（終値×1.10）で買う」逆指値を朝の前に出す。
       //   10年の口座全体：年率 75.9／94.7／160.5% → 78.8／98.9／170.6%・一番下げ −20.0 → −19.8%（study_combined の kdaySizeHigh 2・kdayHighAt 5）。settings.kdayStrongFull が false なら出さない
@@ -5764,7 +5774,7 @@ async function main() {
     // 12/24：見送りの自社株買いも、夜の PTS で安く買えるなら参考の候補（why の頭に出すので、夕方の速報の「見送り」の行にも出る）
     for (const r of rows) { const pr = ptsRef(r); if (pr) { r.pts_ref = pr; r.why = [`夜の PTS で ${pr.limit.toLocaleString('ja-JP')}円（終値+${pr.pct}%）までなら参考の候補・翌日の引けで売る`, ...(r.why || [])] } }
     for (const r of rows) { const v = contentRef(r); if (v) { r.content_ref = v; if (r.skip) r.why.splice(1, 0, contentText(v)); else r.why = [...(r.why || []), contentText(v)] } }
-    for (const r of rows) if (!r.skip && r.kind !== 'msales') Object.assign(r, eventGrade(r))
+    for (const r of rows) if (!r.skip && r.kind !== 'msales') Object.assign(r, contentCapHow({ ...r, ...eventGrade(r) }))
     for (const r of rows) if (r.waku && !r.skip) r.grade_how = `${r.badge}｜金額はいつもの半分・上限は終値×1.04。${r.grade_how}`
     // 12/9 本人の希望：決算が良い日の増配（試し）には特別な印「★決算増配」を付ける（見出しの頭と grade_how の頭に出る）
     for (const r of rows) if (r.kday_trial && !r.skip) { r.badge = '★決算増配'; r.grade_how = `${r.badge}｜${r.kessan_need_look ? '短信を読めず：中身を見てから。' : ''}${r.grade_how}（上限は終値×1.10、金額はいつもの半分。寄りが終値×1.05 以上なら逆指値で残り半分＝満額。12/18〜 試し）｜決算：${r.kessan_summary || '—'}` }
@@ -5786,7 +5796,7 @@ async function main() {
     // 12/24：決まりの候補にも「内容から見た目安」を足す（skip・上限・中身の文は書きかえない）
     const pts_refs = rows.filter(r => (r.pts_ref || (r.content_ref && !r.skip)) && r.close_date === isoD).map(r => ({
       doc_id: `${isoD}-${r.code}-buyback`,
-      data: !r.pts_ref ? { close: r.close, content_ref: r.content_ref } : { ...(r.content_ref ? { content_ref: r.content_ref } : {}), pts_ref: true, skip: true, close: r.close, pts_cap: r.pts_ref.limit, pts_cap_pct: r.pts_ref.pct, content: `取得の割合 ${r.size_pct}%${r.amount_oku ? `・総額 約${r.amount_oku}億円` : ''}${r.period_days ? `・期間 約${r.period_days < 25 ? `${r.period_days}日` : `${Math.round(r.period_days / 30.4)}か月`}` : ''}${r.pace_pct != null ? `・会社の1日の買いはふだんの売買の約${r.pace_pct}%` : ''}` },
+      data: !r.pts_ref ? { close: r.close, content_ref: r.content_ref, ...(r.pts_cap && r.grade_how ? { grade_how: r.grade_how } : {}) } : { ...(r.content_ref ? { content_ref: r.content_ref } : {}), pts_ref: true, skip: true, close: r.close, pts_cap: r.pts_ref.limit, pts_cap_pct: r.pts_ref.pct, content: `取得の割合 ${r.size_pct}%${r.amount_oku ? `・総額 約${r.amount_oku}億円` : ''}${r.period_days ? `・期間 約${r.period_days < 25 ? `${r.period_days}日` : `${Math.round(r.period_days / 30.4)}か月`}` : ''}${r.pace_pct != null ? `・会社の1日の買いはふだんの売買の約${r.pace_pct}%` : ''}` },
       base: { date: isoD, code: r.code, name: r.name, kind: 'buyback', time: r.time, title: r.title, ...(r.skip ? {} : { skip: false, grade: r.grade ?? null, limit: r.limit }) }
     }))
     console.log(JSON.stringify({ date: td.date, total_disclosures: td.total, msales_unread, msales_read, waku_skipped, pts_refs, error: td.error || null, rule: '翌営業日に寄指（limit 以下なら寄りで買う。limit は自社株買い＝終値×1.04（11/27〜。小さめの会社の大きい自社株買い＝small_hot は×1.08）、増配・株式分割・受注＝終値×1.02）。order＝受注（11/25〜。同じ日の引成。いつもの銘柄だけ）。kind: buyback＝自社株買い（同じ日の引成で売る。良い条件＋取得の割合2%以上で2つ以上だけ買い、ほかは skip）、divup＝増配（同じ日の引成）、split＝株式分割（5営業日後の引成）、yutai_end＝株主優待の廃止（記録だけ。skip。11/21〜）。決算と同じ日の発表・立会外の取得は除く。expect_pct＝10年の検証での1回の平均（全体比の%）。small_hot（取得の割合2%以上・20日平均の売買代金3億円未満の自社株買い）を一番上に、あとは expect_pct の大きい順', rows }, null, 2))
