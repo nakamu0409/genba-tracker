@@ -30,6 +30,20 @@ function reasonOf(text, names) {
   return s.length > 130 ? s.slice(0, 128) + '…' : s
 }
 
+/** 取得する期間（開示の本文から）。日付は答えのヒントになるので出さず、発表から始まるまでの日数と長さ（日）だけ返す。読めなければ null */
+function periodOf(text, date) {
+  const t = text.normalize('NFKC').replace(/\s+/g, '').replace(/元年/g, '1年').replace(/年(\d{1,2})月末日?/g, '年$1月99日').replace(/同年/g, '')
+  const Y = (g, y) => (g === '令和' ? 2018 : g === '平成' ? 1988 : 0) + Number(y)
+  const D = (y, m, d) => Date.UTC(y, m - 1, d) / 864e5, d0 = Date.parse(date) / 864e5
+  const re = /(令和|平成)?(\d{1,4})年(\d{1,2})月(\d{1,2})日(?:[((][^))]{1,6}[))])?(?:から|より|[~〜～\-‐−–—―ー])(?:(令和|平成)?(\d{1,4})年)?(?:(\d{1,2})月)?(\d{1,2})日/g
+  for (const i of [...t.matchAll(/取得(?:する|の|を行う)?(?:期間|期日|日程)|買付(?:け)?期間/g)].map(m => m.index)) {
+    re.lastIndex = i; const m = re.exec(t); if (!m || m.index - i > 60) continue
+    const y1 = Y(m[1], m[2]), a = D(y1, +m[3], +m[4]), b = D(m[6] ? Y(m[5], m[6]) : y1, +(m[7] || m[3]), +Math.min(+m[8], new Date(Date.UTC(m[6] ? Y(m[5], m[6]) : y1, +(m[7] || m[3]), 0)).getUTCDate()))
+    if (a >= d0 - 1 && a - d0 <= 120 && b >= a && b - a <= 800) return { s: a - d0, n: b - a + 1 }
+  }
+  return null
+}
+
 const out = { bbBuy: [], bbSkip: [], bbKday: [], div: [] }
 const LAST = '2026-09-30'
 for (const e of events) {
@@ -47,6 +61,9 @@ for (const e of events) {
     const size = x.pct >= 2 ? 1 : 0, sc = e.score + size
     q.pct = r2(x.pct); q.yen = x.amount_oku ? Math.round(x.amount_oku * 10) / 10 : null; q.pur = x.purpose || null
     q.why = reasonOf(p.text, [nm, nm.replace(/ホールディングス|グループ/g, '')])
+    if (/取得(?:する|の|を行う)?期間.{0,60}?売出/.test(p.text.normalize('NFKC').replace(/\s+/g, ''))) q.of = 1 // 株式の売出しと一緒（期間は売出しの値段が決まってからなので読まない）
+    const pr = q.of ? null : periodOf(p.text, e.date)
+    if (pr) { q.per = pr.n; q.ps = pr.s; if (q.yen && q.turn) q.pd = r1(q.yen / Math.max(1, pr.n * 245 / 365) / q.turn * 100) } // pd＝毎日同じだけ買うとしたときの、ふだんの売買代金に対する割合%
     q.rep = null // 下で入れる
     q.rule = sc >= 2 || ((x.purpose === 'return' || x.purpose === 'ma') && e.score >= 1) ? 1 : 0
     q.sc = sc
@@ -79,5 +96,6 @@ for (const k of Object.keys(N)) {
   console.log(k, '元', out[k].length, '平均', av(out[k]), '選んだ', g.length, '平均', av(g), '勝ち', r1(g.filter(q => q.oc > 0).length / g.length * 100))
   pick.push(...g)
 }
+for (const q of pick) if (q.of) q.rule = 0 // 本番の決まりは、同じ日に売出しを出した会社を見送る。選び方（くじ）が変わらないように、選んだあとで直す
 shuffle(pick)
 writeFileSync(process.argv[2], JSON.stringify({ made: '2026-12-24', n: pick.length, q: pick }))
