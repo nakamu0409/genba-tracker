@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest'
 // @ts-expect-error 型定義のない .mjs スクリプト
-import { isWakuTitle, wakuCheck, parseMonthlyOrderPdf, eventGrade as eventGrade2, kdayContent, paperIndex, pickKdayEvents, kdayExpect, revupPct, isOfferingTitle, eventExtraSkip, parseRakutenIpo, buybackPurpose, goingConcernFromText, latestTanshinPdf, parseGoingConcern, isOrderTitle, parseOrderPdf, orderSizeNote, isMonthlyOrderTitle, parseBunbaiPage, expectCheck, orderPlan, isDipFirst, isMarginFirst, parseKabutanMargin, swingEntryVariants, eventExitVariants, liveStudyDay, mergeLiveStudy, below200, parseBuybackPdf, drawdownStop, nikkeiFutBrief, pickYutaiEnd, isPreHoliday, nextTradingDate, crashSignal, worldBrief, parseTanshin, cashNow, healthCheck, prevTradingDate, taxSince, surgePullback, archiveMerge, lowExit, marksOutcomes, mergeMarks, nextDayOutcome, mergeNextDay, parseKabutanFinance, splitFiveMin, paperNew, paperStep, pickSwingToSell, keepEventRow, paperSummary, paperInputOf, paperInputFromFive, paperReplay, isBuybackTitle, tickFloor, tickCeil, pickBuybacks, buybackScore, pickEvents, isDividendUpTitle, isSplitTitle, earningsMomentum, intradayWideDay, mergeIntradayWide, intradayReplay, intradayView, intradayContext, intradayOutcome, mergeIntradayStats, parseDilution, summarizeDilution, afternoonResult, returnCorrelation, candidateRow, signalsReport, consideredOutcome, mergeConsideredStats, summarizeConsideredStats, estimateNextEarnings, parseIrbankHistory, parseMatsuiRanking, parseTdnetList, tagTdnet, kessanOutcome, mergeKessanStats, summarizeKessanStats, classifyKessan, parseKabutanKessanList, businessDaysBetween, parseKabutanEarningsDate, preTradeCheck, analyze, atr, backtest, chaseFeatures, chaseRisk, dipRisk, mergeMoverStats, parseKabutanNews, summarizeMoverStats, ema, evaluateSignal, isTseCode, parseKabutanMovers, parseKabutanRanking, parseKabutanStock, parseYahoo, parseYahooNow, percentRank, rma, rsi, sma, summarize, tradeCard, isMonthlySalesTitle, monthlyReportMonth, parseMonthlySalesTable, monthlySalesChange, monthlySalesEvent, mergeMonthlyReads } from '../../.claude/scripts/kabu-lens.mjs'
+import { isWakuTitle, wakuCheck, parseMonthlyOrderPdf, eventGrade as eventGrade2, kdayContent, paperIndex, pickKdayEvents, kdayExpect, revupPct, isOfferingTitle, eventExtraSkip, parseRakutenIpo, buybackPurpose, goingConcernFromText, latestTanshinPdf, parseGoingConcern, isOrderTitle, parseOrderPdf, orderSizeNote, isMonthlyOrderTitle, parseBunbaiPage, expectCheck, orderPlan, isDipFirst, isMarginFirst, parseKabutanMargin, swingEntryVariants, eventExitVariants, liveStudyDay, mergeLiveStudy, below200, buybackPace,
+  buybackPeriod,
+  parseBuybackPdf, drawdownStop, nikkeiFutBrief, pickYutaiEnd, isPreHoliday, nextTradingDate, crashSignal, worldBrief, parseTanshin, cashNow, healthCheck, prevTradingDate, taxSince, surgePullback, archiveMerge, lowExit, marksOutcomes, mergeMarks, nextDayOutcome, mergeNextDay, parseKabutanFinance, splitFiveMin, paperNew, paperStep, pickSwingToSell, keepEventRow, paperSummary, paperInputOf, paperInputFromFive, paperReplay, isBuybackTitle, tickFloor, tickCeil, pickBuybacks, buybackScore, pickEvents, isDividendUpTitle, isSplitTitle, earningsMomentum, intradayWideDay, mergeIntradayWide, intradayReplay, intradayView, intradayContext, intradayOutcome, mergeIntradayStats, parseDilution, summarizeDilution, afternoonResult, returnCorrelation, candidateRow, signalsReport, consideredOutcome, mergeConsideredStats, summarizeConsideredStats, estimateNextEarnings, parseIrbankHistory, parseMatsuiRanking, parseTdnetList, tagTdnet, kessanOutcome, mergeKessanStats, summarizeKessanStats, classifyKessan, parseKabutanKessanList, businessDaysBetween, parseKabutanEarningsDate, preTradeCheck, analyze, atr, backtest, chaseFeatures, chaseRisk, dipRisk, mergeMoverStats, parseKabutanNews, summarizeMoverStats, ema, evaluateSignal, isTseCode, parseKabutanMovers, parseKabutanRanking, parseKabutanStock, parseYahoo, parseYahooNow, percentRank, rma, rsi, sma, summarize, tradeCard, isMonthlySalesTitle, monthlyReportMonth, parseMonthlySalesTable, monthlySalesChange, monthlySalesEvent, mergeMonthlyReads } from '../../.claude/scripts/kabu-lens.mjs'
 
 type Bar = { date: string, o: number, h: number, l: number, c: number, v: number }
 
@@ -2002,6 +2004,16 @@ describe('夜の候補の A／B／C', () => {
     expect(g.grade).toBe('B')
     expect(g.grade_note).toBeTruthy()
   })
+  it('自社株買いの取得期間と、会社が1日に買う量の目安（12/24）', () => {
+    expect(buybackPeriod('（４） 取得期間 2024 年４月 15 日～2024 年 10 月 31 日', '2024-04-12')).toEqual({ s: 3, n: 200 })
+    expect(buybackPeriod('(5)取得期間 平成29年5月11日から平成29年9月末日', '2017-05-10')).toEqual({ s: 1, n: 143 })
+    expect(buybackPeriod('（４）取得の期間：2020年4月1日～同年10月31日', '2020-03-27')).toEqual({ s: 5, n: 214 })
+    expect(buybackPeriod('取得期間 本売出しに係る売出価格等決定日（2025年4月22日から2025年4月24日までの間のいずれかの日）', '2025-04-14')).toBeNull()
+    expect(buybackPeriod('取得期間 2024年4月17日～2025年4月16日', '2025-01-16')).toBeNull()
+    expect(buybackPace(24.5, 365, 1e8)).toBe(10)
+    expect(buybackPace(null, 365, 1e8)).toBeNull()
+  })
+
   it('見出しが2行に割れて金額が間に入る総額も読む', () => {
     const txt = ` (3) 株 式 の 取 得 価 額 の\n                       4,000,000,000 円（上限）\n     総             額\n (4) 取     得   期   間   2026 年 12 月 9 日～2027 年 5 月 31 日`
     expect(parseBuybackPdf(txt).amount_oku).toBe(40)

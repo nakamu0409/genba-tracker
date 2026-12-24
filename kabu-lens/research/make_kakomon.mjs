@@ -4,7 +4,7 @@
 // 選び方：自社株買い（開示の本文があるもの）と増配。売買代金1億円以上・15時以降・決算と別の日・翌朝の寄指で買えた日だけ。種（SEED）を決めたでたらめで選ぶ（結果を見て選ばない）
 import { readFileSync, writeFileSync } from 'node:fs'
 import { loadAll } from './swing/lib_signals.mjs'
-import { parseBuybackPdf } from '../../.claude/scripts/kabu-lens.mjs'
+import { buybackPeriod as periodOf, parseBuybackPdf } from '../../.claude/scripts/kabu-lens.mjs'
 const J = p => JSON.parse(readFileSync(new URL(p, import.meta.url), 'utf-8'))
 const { stocks, bench, events } = loadAll({ withSwing: false })
 const pdfs = J('./buyback_pdfs.json'), div = J('./div_detail.json')
@@ -30,19 +30,6 @@ function reasonOf(text, names) {
   return s.length > 130 ? s.slice(0, 128) + '…' : s
 }
 
-/** 取得する期間（開示の本文から）。日付は答えのヒントになるので出さず、発表から始まるまでの日数と長さ（日）だけ返す。読めなければ null */
-function periodOf(text, date) {
-  const t = text.normalize('NFKC').replace(/\s+/g, '').replace(/元年/g, '1年').replace(/年(\d{1,2})月末日?/g, '年$1月99日').replace(/同年/g, '')
-  const Y = (g, y) => (g === '令和' ? 2018 : g === '平成' ? 1988 : 0) + Number(y)
-  const D = (y, m, d) => Date.UTC(y, m - 1, d) / 864e5, d0 = Date.parse(date) / 864e5
-  const re = /(令和|平成)?(\d{1,4})年(\d{1,2})月(\d{1,2})日(?:[((][^))]{1,6}[))])?(?:から|より|[~〜～\-‐−–—―ー])(?:(令和|平成)?(\d{1,4})年)?(?:(\d{1,2})月)?(\d{1,2})日/g
-  for (const i of [...t.matchAll(/取得(?:する|の|を行う)?(?:期間|期日|日程)|買付(?:け)?期間/g)].map(m => m.index)) {
-    re.lastIndex = i; const m = re.exec(t); if (!m || m.index - i > 60) continue
-    const y1 = Y(m[1], m[2]), a = D(y1, +m[3], +m[4]), b = D(m[6] ? Y(m[5], m[6]) : y1, +(m[7] || m[3]), +Math.min(+m[8], new Date(Date.UTC(m[6] ? Y(m[5], m[6]) : y1, +(m[7] || m[3]), 0)).getUTCDate()))
-    if (a >= d0 - 1 && a - d0 <= 120 && b >= a && b - a <= 800) return { s: a - d0, n: b - a + 1 }
-  }
-  return null
-}
 
 const out = { bbBuy: [], bbSkip: [], bbKday: [], div: [] }
 const LAST = '2026-09-30'

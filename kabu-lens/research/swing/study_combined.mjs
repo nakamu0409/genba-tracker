@@ -314,6 +314,16 @@ for (const f of ['../irevents.json', '../irevents2.json']) { try { for (const [c
 const bbPurposeOk = e => { const pu = BBP[`${e.code}|${e.date}`]; return (pu === 'return' || pu === 'ma') && (e.score ?? 0) >= 1 }
 // order（受注。ORDERS=1 のときだけ読まれる。11/25 試算）は増配の次。cfg.orders が無ければ外す
 const vol20 = e => { const B = stocks[e.code].bars; let q = 0; for (let k = e.i - 19; k <= e.i; k++) q += (B[k].c / B[k - 1].c - 1) ** 2; return Math.max(0.1, Math.sqrt(q / 20) * 100) }
+let PACE = () => null
+try {
+  const { buybackPeriod, buybackPace, parseBuybackPdf } = await import('../../../.claude/scripts/kabu-lens.mjs'), J = JSON.parse(readFileSync(new URL('../buyback_pdfs.json', import.meta.url), 'utf-8')), M = new Map()
+  PACE = e => {
+    if (e.kind !== 'buyback') return null
+    const k = `${e.code}|${e.date}`
+    if (!M.has(k)) { const d = BBD[`${k}|${e.time}`], t = J[k]?.text; M.set(k, buybackPace((t && parseBuybackPdf(t).amount_oku) || d?.amountOku, (t && buybackPeriod(t, e.date)?.n) || d?.days, stocks[e.code].turn[e.i])) }
+    return M.get(k)
+  }
+} catch { /* 開示の本文が無い所では使わない */ }
 const evRank = e => (e.kind === 'split' ? 0 : e.kind === 'buyback' && e.score >= 2 ? 1 : e.kind === 'divup' ? 2 : e.kind === 'order' ? 2.5 : e.kind === 'revup' ? 2.7 : e.kind === 'msales' ? 2.8 : e.kind === 'buyback' && e.score === 1 ? 3 : 9)
 // 米国の下げ相場
 const gs = JSON.parse(readFileSync(new URL('../world/GSPC.json', import.meta.url), 'utf-8')).chart.result[0]
@@ -570,6 +580,9 @@ function run(P) {
       const mDown = e => e.kind === 'buyback' && (buyChg(e.code, e.date) ?? 0) <= (P.evMarginCut ?? -10)
       if (P.evMarginFirst === 'second') evList.sort((a, b) => (mDown(a) ? 0 : 1) - (mDown(b) ? 0 : 1))
       if (P.evDipFirst) evList.sort((a, b) => (r5(a) <= -5 ? 0 : 1) - (r5(b) <= -5 ? 0 : 1))
+      // evPaceFirst（12/24 study_bb_pace）：会社の1日の買い（総額÷期間÷売買代金）が evPaceFirst% 以上の自社株買いを先に。evPaceMin：この%より少ないものは買わない（分からないものは買う）
+      if (P.evPaceFirst) evList.sort((a, b) => ((PACE(a) ?? -1) >= P.evPaceFirst ? 0 : 1) - ((PACE(b) ?? -1) >= P.evPaceFirst ? 0 : 1))
+      if (P.evPaceMin) for (let q = evList.length - 1; q >= 0; q--) if (evList[q].kind === 'buyback' && (PACE(evList[q]) ?? 99) < P.evPaceMin) evList.splice(q, 1)
       if (P.evMarginFirst === 'top') evList.sort((a, b) => (mDown(a) ? 0 : 1) - (mDown(b) ? 0 : 1))
       // evAlloc（12/23 本人の問い：候補が2つ以上ある夜に、1つに集中するか2つに分けるか）：前の夜の時点で、寄指の上限の値段で株数を決めておく（本番の注文票と同じ。買えなかった分の現金は回さない）。
       //   'one'＝上から順に使えるだけ（今の本番）／'split'＝上の2つに半分ずつ・余りは上から／'reserve'＝2つ目の100株分を残して1つ目を買う

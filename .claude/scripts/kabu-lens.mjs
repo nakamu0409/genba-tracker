@@ -1888,6 +1888,27 @@ export function parseRakutenIpo(html) {
   return { none: rows.length === 0, rows }
 }
 
+/** 自社株買いの取得期間（12/24）。s＝発表から始まるまでの日数、n＝長さ（日）。末日・元号・同年も読む。読めなければ null */
+export function buybackPeriod(text, date) {
+  const t = String(text || '').normalize('NFKC').replace(/\s+/g, '').replace(/元年/g, '1年').replace(/年(\d{1,2})月末日?/g, '年$1月99日').replace(/同年/g, '')
+  if (/取得(?:する|の|を行う)?期間.{0,60}?売出/.test(t)) return null // 株式の売出しと一緒のものは、始まる日が決まっていない
+  const Y = (g, y) => (g === '令和' ? 2018 : g === '平成' ? 1988 : 0) + Number(y)
+  const D = (y, m, d) => Date.UTC(y, m - 1, d) / 864e5, d0 = Date.parse(date) / 864e5
+  const re = /(令和|平成)?(\d{1,4})年(\d{1,2})月(\d{1,2})日(?:[((][^))]{1,6}[))])?(?:から|より|[~〜～\-‐−–—―ー])(?:(令和|平成)?(\d{1,4})年)?(?:(\d{1,2})月)?(\d{1,2})日/g
+  for (const i of [...t.matchAll(/取得(?:する|の|を行う)?(?:期間|期日|日程)|買付(?:け)?期間/g)].map(m => m.index)) {
+    re.lastIndex = i; const m = re.exec(t); if (!m || m.index - i > 60) continue
+    const y1 = Y(m[1], m[2]), a = D(y1, +m[3], +m[4]), b = D(m[6] ? Y(m[5], m[6]) : y1, +(m[7] || m[3]), +Math.min(+m[8], new Date(Date.UTC(m[6] ? Y(m[5], m[6]) : y1, +(m[7] || m[3]), 0)).getUTCDate()))
+    if (a >= d0 - 1 && a - d0 <= 120 && b >= a && b - a <= 800) return { s: a - d0, n: b - a + 1 }
+  }
+  return null
+}
+
+/** 会社が1日に買う量の目安（12/24 本人の希望：候補にも出す）：総額を取得期間の営業日で割り、ふだんの売買代金（20日平均）に対する%。総額・期間・売買代金のどれかが無ければ null */
+export function buybackPace(amountOku, days, turnover) {
+  if (!(amountOku > 0) || !(days > 0) || !(turnover > 0)) return null
+  return Math.round(amountOku * 1e8 / Math.max(1, days * 245 / 365) / turnover * 1000) / 10
+}
+
 /** 自社株買いの目的（「取得を行う理由」の段落）。comp・ma・return・flex・other。段落が見つからなければ全体から */
 export function buybackPurpose(text) {
   const t = String(text || '').replace(/[ \t\u3000\r\n]+/g, '')
@@ -1901,11 +1922,11 @@ export function buybackPurpose(text) {
 }
 
 /** 自社株買いの開示 PDF を読んで parseBuybackPdf の結果を返す。読めなければ { error } */
-export function fetchBuybackPdf(url) {
+export function fetchBuybackPdf(url, date) {
   if (!url) return { error: 'PDFの場所が無い' }
   const r = spawnSync('bash', ['-c', 'curl -sSL --fail --max-time 30 "$1" | pdftotext -layout -l 2 - -', '_', url], { encoding: 'utf-8', maxBuffer: 16 * 1024 * 1024 })
   if (r.status !== 0 || !r.stdout) return { error: 'PDFを読めませんでした' }
-  return parseBuybackPdf(r.stdout)
+  return { ...parseBuybackPdf(r.stdout), ...(date ? { period: buybackPeriod(r.stdout, date) } : {}) }
 }
 
 /**
@@ -5571,12 +5592,15 @@ async function main() {
         }
         Object.assign(r, buybackScore(r))
         // 取得の割合（開示 PDF）
-        const bp = fetchBuybackPdf(r.pdf)
+        const bp = fetchBuybackPdf(r.pdf, td.date)
         r.size_pct = bp.pct ?? null
         // 目的と金額（11/27〜。判定にはまだ使わない。目的ごとの10年の成績を確かめてから本人が決める）
         r.purpose = bp.purpose ?? null
         r.amount_oku = bp.amount_oku ?? null
         r.method = bp.method ?? null
+        r.period_days = bp.period?.n ?? null
+        r.period_start = bp.period?.s ?? null
+        r.pace_pct = buybackPace(r.amount_oku, r.period_days, r.turnover_avg)
         const PL = { comp: '目的：株式報酬・従業員持株など（還元ではない）', ma: '目的：株式交換・M&A', return: '目的：株主還元・資本効率', flex: '目的：機動的な資本政策（とだけ）', other: '目的：その他' }
         r.score_base = r.score
         r.score_with_size = r.score + (bp.pct >= 2 ? 1 : 0)
@@ -5600,6 +5624,8 @@ async function main() {
           Object.assign(r, { skip: w.skip, small_hot: false, purpose_add: false, expect_pct: 0.35, size_mult: 0.5, badge: '自社株買い（取得枠など・試し）' })
           r.why = [w.why, ...(r.purpose ? [PL[r.purpose] + (r.amount_oku ? `・総額 約${r.amount_oku}億円` : '')] : [])]
         }
+        // 12/24：会社が1日に買う量の目安（参考。決まりには使わない。study_bb_pace：1日10%以上は寄り→引け 約+0.9%、2%未満は 約+0.2%）
+        if (r.pace_pct !== null) r.why = [...(r.why || []), `会社の1日の買いの目安：ふだんの売買代金の約${r.pace_pct}%（期間 約${r.period_days < 25 ? `${r.period_days}日` : `${Math.round(r.period_days / 30.4)}か月`}。参考）`]
         // 12/16 本人の指摘：夜の点検（settings.bbLimitHot＝1.08）と値段がずれていた。--buyback でも同じ上限を出す（記録帳の settings を変えたらここも合わせる）
         if (r.small_hot && r.close > 0) { r.limit = tickFloor(r.close * 1.08); r.limit_note = '小さめの会社の大きい自社株買いは終値×1.08（夜の点検と同じ。試し）' }
         r.sell = '同じ日の大引けで売り（楽天の「引け」の成行は11:30より後に出す。朝に出すと前場の引け（11:30）で売れてしまう）'
