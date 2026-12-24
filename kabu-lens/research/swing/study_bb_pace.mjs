@@ -14,7 +14,7 @@ for (const e of events) {
   if (d?.method === 'ToSTNeT') continue
   const B = stocks[e.code].bars, a = B[e.i], b = B[e.i + 1]; if (!b || b.h === b.l) continue
   const T = stocks[e.code].turn[e.i], hot = d?.pct >= 2 && T < 3e8
-  ALL.push({ p: per(e.date), base: e.score, pct: d.pct ?? null, pur: tx ? parseBuybackPdf(tx).purpose : null, T, g: (b.o / a.c - 1) * 100, pace: d.amountOku > 0 && d.days > 1 && d.days <= 800 ? d.amountOku * 1e8 / Math.max(1, d.days * 245 / 365) / T * 100 : null, oc: (b.c / b.o - 1) * 100, ex: bi.get(b.date) ? (b.c / b.o - bench[bi.get(b.date)].c / bench[bi.get(b.date)].o) * 100 : 0 })
+  ALL.push({ cc: (b.c / a.c - 1) * 100, hh: (b.h / a.c - 1) * 100, p: per(e.date), base: e.score, pct: d.pct ?? null, pur: tx ? parseBuybackPdf(tx).purpose : null, T, g: (b.o / a.c - 1) * 100, pace: d.amountOku > 0 && d.days > 1 && d.days <= 800 ? d.amountOku * 1e8 / Math.max(1, d.days * 245 / 365) / T * 100 : null, oc: (b.c / b.o - 1) * 100, ex: bi.get(b.date) ? (b.c / b.o - bench[bi.get(b.date)].c / bench[bi.get(b.date)].o) * 100 : 0 })
   if (b.o > a.c * (hot ? 1.08 : 1.04)) { const g = (b.o / a.c - 1) * 100, am = d?.amountOku, bj = bench[bi.get(b.date)]; if (bj && am > 0 && d.days > 1 && d.days <= 800) MISS.push({ p: per(e.date), g, rule: e.score + (d.pct >= 2 ? 1 : 0) >= 2 || (e.score >= 1 && tx && /^(return|ma)$/.test(parseBuybackPdf(tx).purpose || '')), pace: am * 1e8 / Math.max(1, d.days * 245 / 365) / T * 100, oc: (b.c / b.o - 1) * 100, ex: (b.c / b.o - bj.c / bj.o) * 100 }); continue }
   const j = bi.get(b.date); if (!j) continue
   all++; if (!(d?.amountOku > 0) || !(d?.days > 1) || d.days > 800) continue
@@ -46,3 +46,10 @@ const F = ALL.filter(r => r.base === 0 && r.pct >= 2)
 line('全部', F); line('目的が還元', F.filter(r => r.pur === 'return')); line('1日の買い10%以上', F.filter(r => r.pace >= 10)); line('1日の買い5%以上', F.filter(r => r.pace >= 5)); line('売買代金5億円未満', F.filter(r => r.T < 5e8))
 for (const [lo, hi] of [[-99, 0], [0, 2], [2, 4], [3, 7], [4, 8], [8, 99]]) line(`寄り ${lo}〜${hi}%`, F.filter(r => r.g >= lo && r.g < hi))
 console.log('- くらべる相手'); line('良い条件0（割合2%未満）', ALL.filter(r => r.base === 0 && r.pct !== null && r.pct < 2)); line('割合2%以上＋ほか1つ以上', ALL.filter(r => r.base >= 1 && r.pct >= 2)); line('決まりで買える形・寄り+4%まで', ALL.filter(r => r.base + (r.pct >= 2) >= 2 && r.g <= 4))
+
+// 同じ問いの続き：発表の夜の PTS で、終値の +x% で買えたとしたら（売りは翌日の引け／翌日の寄り）。買えた回だけにはしぼれない（昔の PTS の値段は無い）
+const med = a => a.slice().sort((x, y) => x - y)[Math.floor(a.length / 2)]
+for (const [n, G] of [['割合2%以上だけの形', F], ['良い条件0の全部（割合は問わない）', ALL.filter(r => r.base === 0 && r.pct !== null)], ['良い条件0のうち、寄りが+2%以上', ALL.filter(r => r.base === 0 && r.pct !== null && r.g >= 2)]]) {
+  console.log('\n== PTS で買う：' + n, G.length + '回', '翌日の寄り 中央', fmt(med(G.map(r => r.g))), '翌日の引け 中央', fmt(med(G.map(r => r.cc))), '平均', fmt(mean(G.map(r => r.cc))))
+  for (const x of [0, 1, 2, 3, 4, 5, 6]) { const w = f => { const v = G.map(r => ((1 + r[f] / 100) / (1 + x / 100) - 1) * 100); return `勝ち${Math.round(v.filter(z => z > 0).length / v.length * 100)}% 平均${fmt(mean(v))}` }; console.log(`  +${x}%で買う`, '引けで売る', w('cc'), '／寄りで売る', w('g')) }
+}
