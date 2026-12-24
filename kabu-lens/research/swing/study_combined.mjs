@@ -1076,9 +1076,9 @@ if (process.env.ABL) {
         const { hist, trades } = run(P)
         n += trades.length
         let pm = P.capital
-        let pk = P.capital, md = 0
-        for (const h of hist) { pk = Math.max(pk, h.equity); md = Math.min(md, (h.equity / pk - 1) * 100) }
-        dd.push({ y, md })
+        let pk = P.capital, md = 0, wd = 0, pe = P.capital
+        for (const h of hist) { pk = Math.max(pk, h.equity); md = Math.min(md, (h.equity / pk - 1) * 100); wd = Math.min(wd, (h.equity / pe - 1) * 100); pe = h.equity }
+        dd.push({ y, md, wd })
         const me = new Map()
         for (const h of hist) me.set(h.date.slice(0, 7), h.equity)
         for (const [m, e] of me) { (mon[`${y}|${m}`] ||= []).push(Math.log(e / pm)); pm = e }
@@ -1087,7 +1087,7 @@ if (process.env.ABL) {
       years.push(g.reduce((x, v) => x + v, 0) / NS * 100)
     }
     if (process.env.EVLOG) { writeFileSync(`${process.env.EVLOG}.${w.cfg.evAlloc}.json`, JSON.stringify(globalThis.EVLOG)); globalThis.EVLOG = [] }
-    out.push({ name: w.name, trades: Math.round(n / NS), years, dd: years.map((_, i) => { const l = dd.filter(x => x.y === 2016 + i).map(x => x.md); return l.reduce((x, v) => x + v, 0) / l.length }), mon: Object.fromEntries(Object.entries(mon).map(([m, a]) => [m, a.reduce((x, v) => x + v, 0) / a.length * 100])) })
+    out.push({ name: w.name, trades: Math.round(n / NS), years, ddWorst: Math.min(...dd.map(x => x.md)), dayWorst: Math.min(...dd.map(x => x.wd)), dd: years.map((_, i) => { const l = dd.filter(x => x.y === 2016 + i).map(x => x.md); return l.reduce((x, v) => x + v, 0) / l.length }), mon: Object.fromEntries(Object.entries(mon).map(([m, a]) => [m, a.reduce((x, v) => x + v, 0) / a.length * 100])) })
     console.error(w.name)
   }
   console.log(JSON.stringify(out))
