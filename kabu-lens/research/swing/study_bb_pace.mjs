@@ -6,7 +6,7 @@ import { loadAll, mean, fmt, SPLIT_DATE } from './lib_signals.mjs'
 const { stocks, bench, events } = loadAll({ withSwing: false, withSmall: !!process.env.SMALL, evMinTurn: 5e7 })
 const J = f => JSON.parse(readFileSync(new URL(f, import.meta.url), 'utf-8')), D = J('../bb_detail.json'), P = J('../buyback_pdfs.json')
 const bi = new Map(bench.map((b, i) => [b.date, i])), per = d => (d < SPLIT_DATE ? 0 : d < '2025-11-14' ? 1 : 2)
-const R = [], MISS = []; let all = 0
+const R = [], MISS = [], ALL = []; let all = 0
 for (const e of events) {
   if (e.kind !== 'buyback') continue
   const d = { ...(D[`${e.code}|${e.date}|${e.time}`] || {}) }; const tx = P[`${e.code}|${e.date}`]?.text
@@ -14,6 +14,7 @@ for (const e of events) {
   if (d?.method === 'ToSTNeT') continue
   const B = stocks[e.code].bars, a = B[e.i], b = B[e.i + 1]; if (!b || b.h === b.l) continue
   const T = stocks[e.code].turn[e.i], hot = d?.pct >= 2 && T < 3e8
+  ALL.push({ p: per(e.date), base: e.score, pct: d.pct ?? null, pur: tx ? parseBuybackPdf(tx).purpose : null, T, g: (b.o / a.c - 1) * 100, pace: d.amountOku > 0 && d.days > 1 && d.days <= 800 ? d.amountOku * 1e8 / Math.max(1, d.days * 245 / 365) / T * 100 : null, oc: (b.c / b.o - 1) * 100, ex: bi.get(b.date) ? (b.c / b.o - bench[bi.get(b.date)].c / bench[bi.get(b.date)].o) * 100 : 0 })
   if (b.o > a.c * (hot ? 1.08 : 1.04)) { const g = (b.o / a.c - 1) * 100, am = d?.amountOku, bj = bench[bi.get(b.date)]; if (bj && am > 0 && d.days > 1 && d.days <= 800) MISS.push({ p: per(e.date), g, rule: e.score + (d.pct >= 2 ? 1 : 0) >= 2 || (e.score >= 1 && tx && /^(return|ma)$/.test(parseBuybackPdf(tx).purpose || '')), pace: am * 1e8 / Math.max(1, d.days * 245 / 365) / T * 100, oc: (b.c / b.o - 1) * 100, ex: (b.c / b.o - bj.c / bj.o) * 100 }); continue }
   const j = bi.get(b.date); if (!j) continue
   all++; if (!(d?.amountOku > 0) || !(d?.days > 1) || d.days > 800) continue
@@ -38,3 +39,10 @@ for (const [n, f] of [['2%以上', r => r.pct >= 2], ['2%未満', r => r.pct < 2
 
 console.log('\n== 上限を上げたら買えたもの（決まりで買う・上限より高く始まった回）')
 for (const [lo, hi] of [[4, 6], [6, 8], [8, 12], [12, 99]]) for (const [n, g] of [['1日10%以上', r => r.pace >= 10], ['5〜10%', r => r.pace >= 5 && r.pace < 10], ['5%未満', r => r.pace < 5]]) line(`寄り +${lo}〜${hi}%・${n}`, MISS.filter(r => r.rule && r.g >= lo && r.g < hi && g(r)))
+
+// 12/24 本人の問い（藤倉コンポ 5121 のような形は勝率が低いのか）：ほかの良い条件が0で、割合2%以上だけのもの。上限より高く始まった回も入れる
+console.log('\n== 良い条件が「割合2%以上」だけ')
+const F = ALL.filter(r => r.base === 0 && r.pct >= 2)
+line('全部', F); line('目的が還元', F.filter(r => r.pur === 'return')); line('1日の買い10%以上', F.filter(r => r.pace >= 10)); line('1日の買い5%以上', F.filter(r => r.pace >= 5)); line('売買代金5億円未満', F.filter(r => r.T < 5e8))
+for (const [lo, hi] of [[-99, 0], [0, 2], [2, 4], [3, 7], [4, 8], [8, 99]]) line(`寄り ${lo}〜${hi}%`, F.filter(r => r.g >= lo && r.g < hi))
+console.log('- くらべる相手'); line('良い条件0（割合2%未満）', ALL.filter(r => r.base === 0 && r.pct !== null && r.pct < 2)); line('割合2%以上＋ほか1つ以上', ALL.filter(r => r.base >= 1 && r.pct >= 2)); line('決まりで買える形・寄り+4%まで', ALL.filter(r => r.base + (r.pct >= 2) >= 2 && r.g <= 4))
