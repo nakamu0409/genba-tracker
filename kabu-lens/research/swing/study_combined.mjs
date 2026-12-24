@@ -325,6 +325,13 @@ try {
     return M.get(k)
   }
 } catch { /* 開示の本文が無い所では使わない */ }
+// divCond（12/25）：ふつうの増配（決算と別の日）の金額を、前の晩に分かる形で変える。{ devMax: 0（25日線からの%がこれ未満なら満額）, r20Max: 10（20日の騰落がこれ未満なら満額）, else: 当てはまらないときの倍 }
+const kMul = (e, P) => {
+  const m = P.kindMul?.[e.kday ? 'kday_' + e.kind : e.kind] ?? 1, q = P.divCond
+  if (!q || e.kind !== 'divup' || e.kday) return m
+  const B = stocks[e.code].bars, c = B[e.i].c, ma = B.slice(e.i - 24, e.i + 1).reduce((t, x) => t + x.c, 0) / 25
+  return m * ((q.devMax === undefined || (c / ma - 1) * 100 < q.devMax) && (q.r20Max === undefined || (c / B[e.i - 20].c - 1) * 100 < q.r20Max) ? 1 : q.else ?? 0)
+}
 const evRank = e => (e.kind === 'split' ? 0 : e.kind === 'buyback' && e.score >= 2 ? 1 : e.kind === 'divup' ? 2 : e.kind === 'order' ? 2.5 : e.kind === 'revup' ? 2.7 : e.kind === 'msales' ? 2.8 : e.kind === 'buyback' && e.score === 1 ? 3 : 9)
 // 米国の下げ相場
 const gs = JSON.parse(readFileSync(new URL('../world/GSPC.json', import.meta.url), 'utf-8')).chart.result[0]
@@ -647,7 +654,7 @@ function run(P) {
           const bad = !x || x.b.h === x.b.l || x.b.o > lim
           if (P.evHind && bad) continue
           const kd = e.kday && e.kind === 'divup' ? P.kdaySize ?? 1 : 1
-          plan.push({ code: e.code, e, p: P.evHind === 'open' ? x.b.o : lim, b: Math.min(maxPos, P.evTurnCap ? stocks[e.code].turn[e.i] * P.evTurnCap / 100 : Infinity) * (P.kindMul?.[e.kday ? 'kday_' + e.kind : e.kind] ?? 1) * kd })
+          plan.push({ code: e.code, e, p: P.evHind === 'open' ? x.b.o : lim, b: Math.min(maxPos, P.evTurnCap ? stocks[e.code].turn[e.i] * P.evTurnCap / 100 : Infinity) * kMul(e, P) * kd })
           continue
         }
         const pl = P.evAlloc ? plan.find(a => a.e === e) : null
@@ -691,7 +698,7 @@ function run(P) {
           * (P.soxEvMul && (e.kind === 'buyback' || e.kind === 'divup') && sox20(pd) <= (P.soxEvCut ?? -10) ? P.soxEvMul : 1)
         // evPaceMul（12/24 本人の案）：[[下限%, 上限%, 金額の倍], …]。会社の1日の買いで自社株買いの金額を変える（現金の範囲で）
         const pcv = P.evPaceMul ? PACE(e) : null, paceMul = pcv === null ? 1 : (P.evPaceMul.find(m => pcv >= m[0] && pcv < m[1])?.[2] ?? 1)
-        let qty = Math.floor(Math.min(Math.min((P.evPosPct ? equityPrev * P.evPosPct / 100 : maxPos) * paceMul, cap) * usMul, cash) * (P.bbC === 'half' && isBbC(e) ? 0.5 : 1) * (P.kindMul?.[e.kday ? 'kday_' + e.kind : e.kind] ?? 1) * (P.evVol ? Math.min(1, P.evVol / vol20(e)) : 1) * kdayMul / o / 100) * 100
+        let qty = Math.floor(Math.min(Math.min((P.evPosPct ? equityPrev * P.evPosPct / 100 : maxPos) * paceMul, cap) * usMul, cash) * (P.bbC === 'half' && isBbC(e) ? 0.5 : 1) * kMul(e, P) * (P.evVol ? Math.min(1, P.evVol / vol20(e)) : 1) * kdayMul / o / 100) * 100
         if (pl) { const ex = Math.max(0, Math.min(Math.floor(pl.q * (usMul - 1) / 100) * 100, Math.floor(plan.left / pl.p / 100) * 100)); plan.left -= ex * pl.p; qty = pl.q + ex }
         if (qty < 100) continue
         if (pl && globalThis.EVLOG) globalThis.EVLOG.push([d, e.code, e.kind, pl.n, pl.k, (x.b.c / o - 1) * 100, qty * o / equityPrev])
