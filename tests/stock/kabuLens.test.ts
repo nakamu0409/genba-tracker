@@ -1866,7 +1866,7 @@ describe('orderPlan（夜の注文票の計算。11/25）', () => {
 
 describe('expectCheck（本番が検証の範囲に入っているか。11/25）', () => {
   it('件数が少ないとき・範囲内・下に外れ', () => {
-    const nd = { groups: { buyback_s2: { n: 50, filled: 20, sumExOC: 14 }, divup: { n: 5, filled: 3, sumExOC: 1 }, split: { n: 40, filled: 15, nHold: 15, sumExHold: -150 } } }
+    const nd = { groups: { buyback_s2: { n: 33, filled: 20, sumExOC: 14 }, divup: { n: 5, filled: 3, sumExOC: 1 }, split: { n: 40, filled: 15, nHold: 15, sumExHold: -150 } } }
     const r = expectCheck(nd, { pass_mtm: { count: 100, avg_r: -0.5 } })
     const by = Object.fromEntries(r.map(x => [x.key, x]))
     expect(by.buyback_s2.status).toBe('範囲内')

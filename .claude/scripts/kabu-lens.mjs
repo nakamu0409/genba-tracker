@@ -3962,10 +3962,10 @@ export function pickSwingToSell(positions, cash, need) {
  * 範囲＝検証の平均 ± 1.96 × ばらつき ÷ √件数（95%）。件数が10未満は「まだ少ない」
  */
 export const EXPECT = {
-  buyback_s2: { label: '自社株買い（良い条件2つ以上）', mu: 0.6, sd: 2.7, fill: 0.53, unit: '%' }, // 11/25〜 寄指は終値×1.03（10年：買えた1回 +0.55〜0.6%・買える割合53%）
-  buyback_s1: { label: '自社株買い（良い条件1つ。買わない）', mu: 0.35, sd: 3.03, fill: 0.5, unit: '%' },
-  divup: { label: '増配', mu: 0.37, sd: 3.44, fill: 0.51, unit: '%' },
-  split: { label: '株式分割（5日）', mu: 0.85, sd: 7.0, fill: 0.375, unit: '%', hold: true },
+  buyback_s2: { label: '自社株買い（良い条件2つ以上）', mu: 0.63, sd: 2.49, fill: 0.6, unit: '%' }, // 12/25 測り直し（決算の日のもれを直した後。寄指 終値×1.04。全体比。study_kday_leak SMALL=1）
+  buyback_s1: { label: '自社株買い（良い条件1つ。買わない）', mu: 0.21, sd: 2.37, fill: 0.79, unit: '%' },
+  divup: { label: '増配', mu: 0.15, sd: 2.09, fill: 0.51, unit: '%' },
+  split: { label: '株式分割（5日）', mu: 0.59, sd: 7.0, fill: 0.34, unit: '%', hold: true },
   swing: { label: 'スイングの候補（通過・途中の値段を含む）', mu: 0.11, sd: 1.78, unit: 'R' }
 }
 export function expectCheck(nextday, cands) {
@@ -5332,6 +5332,8 @@ async function main() {
       errs.push('SOX の20日を確認できず（×1.5 は使わない）')
     }
     const plan = orderPlan({ cash: cn, settings: dataOf(rd(get('--settings'))) || {}, trades, events: bb?.rows || [], scan, earnings, today, bunbai: rd(get('--bunbai')), sox })
+    // 12/25：企業の行動の取得に失敗した夜に「注文なし」と見えないようにする
+    if (!bb?.rows || bb.error) errs.push(`企業の行動を確認できず（${bb?.error || '--events が無い'}）。注文が無いのではなく、分からない`)
     plan.errors = errs
     console.log(JSON.stringify(plan, null, 2))
     return
