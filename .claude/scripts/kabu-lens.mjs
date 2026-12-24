@@ -1939,10 +1939,18 @@ export function contentRef(r) {
 export const CONTENT_PTS_CAP = true
 export function contentCapHow(r) {
   const v = r.content_ref
+  // 終値がまだ決まっていない間（closeProvisional）は円で書かない
+  if (CONTENT_PTS_CAP && r.close_prov && v && v.cap_pct != null && ['A', 'B'].includes(r.grade)) return { ...r, pts_cap_pct: v.cap_pct, grade_how: `夜の PTS は 終値+${v.cap_pct}%まで（内容から決めた上限・試し。これより高ければ買わず、朝の寄指を待つ）` }
   if (!CONTENT_PTS_CAP || !v?.cap || !['A', 'B'].includes(r.grade)) return r
   return { ...r, pts_cap: v.cap, pts_cap_pct: v.cap_pct, grade_how: `夜の PTS は ${v.cap.toLocaleString('ja-JP')}円まで（内容から決めた上限・試し。これより高ければ買わず、朝の寄指を待つ）` }
 }
-export const contentText = v => `内容から見た目安：翌日の引け ${v.pct >= 0 ? '+' : ''}${v.pct}%（${v.price.toLocaleString('ja-JP')}円くらい）${v.cap ? `。夜の PTS の上限 ${v.cap.toLocaleString('ja-JP')}円` : '（参考）'}`
+/** その日の終値がまだ決まっていないか（12/24）。株価は15〜20分遅れなので、当日は15:50より前なら未確定とみる。date・closeDate は YYYY-MM-DD、now は Date */
+export function closeProvisional(date, closeDate, now = new Date()) {
+  if (closeDate !== date) return true
+  const j = new Date(now.getTime() + 9 * 3600e3).toISOString()
+  return j.slice(0, 10) === date && j.slice(11, 16) < '15:50'
+}
+export const contentText = v => v.price == null ? `内容から見た目安：翌日の引け ${v.pct >= 0 ? '+' : ''}${v.pct}%${v.cap_pct != null ? `。夜の PTS の上限 終値+${v.cap_pct}%` : '（参考）'}` : `内容から見た目安：翌日の引け ${v.pct >= 0 ? '+' : ''}${v.pct}%（${v.price.toLocaleString('ja-JP')}円くらい）${v.cap ? `。夜の PTS の上限 ${v.cap.toLocaleString('ja-JP')}円` : '（参考）'}`
 
 /** 会社が1日に買う量の目安（12/24 本人の希望：候補にも出す）：総額を取得期間の営業日で割り、ふだんの売買代金（20日平均）に対する%。総額・期間・売買代金のどれかが無ければ null */
 export function buybackPace(amountOku, days, turnover) {
@@ -5772,8 +5780,10 @@ async function main() {
     // 12/1 本人と決定（12/2 直した）：同じ日の株式の売出しは見送る
     for (const r of rows) { const why = eventExtraSkip(r); if (why) { r.skip = true; r.small_hot = false; r.purpose_add = false; r.why = [...(r.why || []), why] } }
     // 12/24：見送りの自社株買いも、夜の PTS で安く買えるなら参考の候補（why の頭に出すので、夕方の速報の「見送り」の行にも出る）
-    for (const r of rows) { const pr = ptsRef(r); if (pr) { r.pts_ref = pr; r.why = [`夜の PTS で ${pr.limit.toLocaleString('ja-JP')}円（終値+${pr.pct}%）までなら参考の候補・翌日の引けで売る`, ...(r.why || [])] } }
-    for (const r of rows) { const v = contentRef(r); if (v) { r.content_ref = v; if (r.skip) r.why.splice(1, 0, contentText(v)); else r.why = [...(r.why || []), contentText(v)] } }
+    const isoTd = String(td.date || '').replace(/^(\d{4})-?(\d{2})-?(\d{2})$/, '$1-$2-$3')
+    for (const r of rows) if (r.kind === 'buyback' && closeProvisional(isoTd, r.close_date)) r.close_prov = true
+    for (const r of rows) { const pr = ptsRef(r); if (pr) { r.pts_ref = pr; r.why = [`夜の PTS で ${r.close_prov ? `終値+${pr.pct}%` : `${pr.limit.toLocaleString('ja-JP')}円（終値+${pr.pct}%）`}までなら参考の候補・翌日の引けで売る`, ...(r.why || [])] } }
+    for (const r of rows) { const v = contentRef(r); if (v) { if (r.close_prov) { delete v.price; delete v.cap } r.content_ref = v; if (r.skip) r.why.splice(1, 0, contentText(v)); else r.why = [...(r.why || []), contentText(v)] } }
     for (const r of rows) if (!r.skip && r.kind !== 'msales') Object.assign(r, contentCapHow({ ...r, ...eventGrade(r) }))
     for (const r of rows) if (r.waku && !r.skip) r.grade_how = `${r.badge}｜金額はいつもの半分・上限は終値×1.04。${r.grade_how}`
     // 12/9 本人の希望：決算が良い日の増配（試し）には特別な印「★決算増配」を付ける（見出しの頭と grade_how の頭に出る）
@@ -5794,7 +5804,7 @@ async function main() {
     // 12/24 本人の希望（17時までに記録帳に）：見送りの自社株買いの PTS の上限を、alerts にそのまま書ける形で出す。終値が今日の分のときだけ（16:46・18:46 の作業が使う）
     const isoD = String(td.date || '').replace(/^(\d{4})-?(\d{2})-?(\d{2})$/, '$1-$2-$3')
     // 12/24：決まりの候補にも「内容から見た目安」を足す（skip・上限・中身の文は書きかえない）
-    const pts_refs = rows.filter(r => (r.pts_ref || (r.content_ref && !r.skip)) && r.close_date === isoD).map(r => ({
+    const pts_refs = rows.filter(r => (r.pts_ref || (r.content_ref && !r.skip)) && r.close_date === isoD && !r.close_prov).map(r => ({
       doc_id: `${isoD}-${r.code}-buyback`,
       data: !r.pts_ref ? { close: r.close, content_ref: r.content_ref, ...(r.pts_cap && r.grade_how ? { grade_how: r.grade_how } : {}) } : { ...(r.content_ref ? { content_ref: r.content_ref } : {}), pts_ref: true, skip: true, close: r.close, pts_cap: r.pts_ref.limit, pts_cap_pct: r.pts_ref.pct, content: `取得の割合 ${r.size_pct}%${r.amount_oku ? `・総額 約${r.amount_oku}億円` : ''}${r.period_days ? `・期間 約${r.period_days < 25 ? `${r.period_days}日` : `${Math.round(r.period_days / 30.4)}か月`}` : ''}${r.pace_pct != null ? `・会社の1日の買いはふだんの売買の約${r.pace_pct}%` : ''}` },
       base: { date: isoD, code: r.code, name: r.name, kind: 'buyback', time: r.time, title: r.title, ...(r.skip ? {} : { skip: false, grade: r.grade ?? null, limit: r.limit }) }

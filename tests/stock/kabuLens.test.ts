@@ -4,6 +4,7 @@ import { isWakuTitle, wakuCheck, parseMonthlyOrderPdf, eventGrade as eventGrade2
   ptsRef,
   contentRef,
   contentCapHow,
+  closeProvisional,
   buybackPeriod,
   parseBuybackPdf, drawdownStop, nikkeiFutBrief, pickYutaiEnd, isPreHoliday, nextTradingDate, crashSignal, worldBrief, parseTanshin, cashNow, healthCheck, prevTradingDate, taxSince, surgePullback, archiveMerge, lowExit, marksOutcomes, mergeMarks, nextDayOutcome, mergeNextDay, parseKabutanFinance, splitFiveMin, paperNew, paperStep, pickSwingToSell, keepEventRow, paperSummary, paperInputOf, paperInputFromFive, paperReplay, isBuybackTitle, tickFloor, tickCeil, pickBuybacks, buybackScore, pickEvents, isDividendUpTitle, isSplitTitle, earningsMomentum, intradayWideDay, mergeIntradayWide, intradayReplay, intradayView, intradayContext, intradayOutcome, mergeIntradayStats, parseDilution, summarizeDilution, afternoonResult, returnCorrelation, candidateRow, signalsReport, consideredOutcome, mergeConsideredStats, summarizeConsideredStats, estimateNextEarnings, parseIrbankHistory, parseMatsuiRanking, parseTdnetList, tagTdnet, kessanOutcome, mergeKessanStats, summarizeKessanStats, classifyKessan, parseKabutanKessanList, businessDaysBetween, parseKabutanEarningsDate, preTradeCheck, analyze, atr, backtest, chaseFeatures, chaseRisk, dipRisk, mergeMoverStats, parseKabutanNews, summarizeMoverStats, ema, evaluateSignal, isTseCode, parseKabutanMovers, parseKabutanRanking, parseKabutanStock, parseYahoo, parseYahooNow, percentRank, rma, rsi, sma, summarize, tradeCard, isMonthlySalesTitle, monthlyReportMonth, parseMonthlySalesTable, monthlySalesChange, monthlySalesEvent, mergeMonthlyReads } from '../../.claude/scripts/kabu-lens.mjs'
 
@@ -2036,6 +2037,12 @@ describe('夜の候補の A／B／C', () => {
     expect(sv.limit).toBe(1040)
     expect(sv.grade_how).toContain(`${small.cap!.toLocaleString('ja-JP')}円まで`)
     expect(contentCapHow({ ...r, content_ref: small, grade: 'C', grade_how: 'x' }).grade_how).toBe('x')
+    const early = contentCapHow({ ...r, close_prov: true, content_ref: { pct: 4.6, cap_pct: 3.8 }, grade: 'A', grade_how: 'x' })
+    expect(early.pts_cap).toBeUndefined()
+    expect(early.grade_how).toContain('終値+3.8%まで')
+    expect(closeProvisional('2026-12-25', '2026-12-24', new Date('2026-12-25T06:01:00Z'))).toBe(true)
+    expect(closeProvisional('2026-12-25', '2026-12-25', new Date('2026-12-25T06:31:00Z'))).toBe(true)
+    expect(closeProvisional('2026-12-25', '2026-12-25', new Date('2026-12-25T07:46:00Z'))).toBe(false)
     expect(contentCapHow({ ...r, content_ref: null, grade: 'A', grade_how: 'x' }).grade_how).toBe('x')
     for (const x of [{ kind: 'divup' }, { waku: true }, { offering: true }, { size_pct: null }, { pace_pct: null }, { method: 'ToSTNeT' }]) expect(contentRef({ ...r, ...x })).toBeNull()
   })
