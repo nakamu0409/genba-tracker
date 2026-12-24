@@ -1701,6 +1701,7 @@ describe('isMarginFirst・parseKabutanMargin（12/18 試し）', () => {
     expect(o.qty).toBe(o.add_stop.qty)
     expect(o.add_stop.trigger).toBe(1050)
     expect(o.add_stop.limit).toBe(1100)
+    expect(o.limit_note).toMatch(/もう1つ注文：逆指値で 1050円以上.*1100円/)
     expect(tickCeil(3000 * 1.05)).toBe(3150)
     expect(tickCeil(2971 * 1.05)).toBe(3120)
     const off = orderPlan({ cash: cn, settings: { dayTradeMax: 5, kdayStrongFull: false }, events: ev, today: '2026-12-18' })

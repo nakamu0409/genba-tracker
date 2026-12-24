@@ -4083,6 +4083,8 @@ export function orderPlan({ cash: cn, settings = {}, trades = [], events = [], s
         if (q2 >= 100) {
           cash -= r.limit * q2
           o.add_stop = { trigger: trig, limit: r.limit, qty: q2, cost: Math.round(r.limit * q2), note: `寄りが強い（終値×1.05＝${trig}円以上）ときだけ満額にする逆指値（12/18〜 試し）。株価が ${trig}円以上になったら 指値 ${r.limit}円で ${q2}株買う。売りは同じ日の大引け（最初の分と合わせて引成）` }
+          // 12/25：夜と朝の通知は limit_note をそのまま写す。ここに入れないと、現金だけ取り分けて本人に伝わらない
+          o.limit_note = [o.limit_note, `もう1つ注文：逆指値で ${trig}円以上になったら 指値 ${r.limit}円・${q2}株（朝の前に出す）`].filter(Boolean).join('。')
         } else o.add_stop_note = '逆指値の残り半分は現金が足りず出せない'
       }
       orders.push(o)
@@ -5311,7 +5313,6 @@ async function main() {
     const scan = rd(get('--scan'))
     const earnings = {}
     const errs = []
-    if (bb?.error) errs.push(`企業の行動を確認できず（${bb.error}）`)
     if (scan?.rows) {
       // 決算が近い候補を先に買う決まり（swingEarnFirst）があるときは、決算日を調べる候補を40まで広げる
       const st0 = dataOf(rd(get('--settings'))) || {}
@@ -5334,6 +5335,7 @@ async function main() {
     const plan = orderPlan({ cash: cn, settings: dataOf(rd(get('--settings'))) || {}, trades, events: bb?.rows || [], scan, earnings, today, bunbai: rd(get('--bunbai')), sox })
     // 12/25：企業の行動の取得に失敗した夜に「注文なし」と見えないようにする
     if (!bb?.rows || bb.error) errs.push(`企業の行動を確認できず（${bb?.error || '--events が無い'}）。注文が無いのではなく、分からない`)
+    if (!bb?.rows || bb.error) plan.swing_note = ['企業の行動を確認できなかった夜。注文が無いのではなく、分からない。今夜の開示を自分でも見る', plan.swing_note].filter(Boolean).join('。')
     plan.errors = errs
     console.log(JSON.stringify(plan, null, 2))
     return
