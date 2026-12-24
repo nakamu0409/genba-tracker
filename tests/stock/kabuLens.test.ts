@@ -514,6 +514,19 @@ describe('買う前チェック', () => {
   const settings = { capital: 400000, cash: 150000, riskPct: 2, maxPosPct: 40, maxPositions: 3, dayTradeMax: 2 }
   const base = { code: '7203', price: 1000, atr: 20, regime: 'TREND_UP', overheat: 10, today: '2026-11-17', earningsDate: '2027-02-05', settings, positions: [], buysToday: 0 }
 
+  it('決まりの外の買いは、1銘柄の金額の上限と買い足し1回までで止める（12/24〜）', () => {
+    const s = { ...settings, cash: 900000, capital: 2000000, ownCapJpy: 120000 }
+    const own = (o: object) => preTradeCheck({ ...base, settings: s, ...o })
+    expect(own({})).toMatchObject({ ok: true, shares_100_unit: 100, limited_by: '決まりの外の1銘柄の上限' })
+    expect(own({ own: false }).shares_100_unit).toBeGreaterThan(100)
+    expect(own({ price: 1300 }).blocks.join()).toContain('決まりの外の買いの上限')
+    const pos = [{ code: '7203', entry: 990, last: 1000, qty: 100, stop: 960, style: 'day' }]
+    expect(own({ positions: pos }).blocks.join()).toContain('すでに 99,000円')
+    expect(own({ positions: [{ ...pos[0], frozen: true }] }).blocks.join()).not.toContain('決まりの外の買いの上限')
+    expect(own({ ownBuys: 2 }).blocks.join()).toContain('買い足しの上限')
+    expect(own({ ownBuys: 1 }).ok).toBe(true)
+  })
+
   it('損切りと株数を、損失の上限・1銘柄の上限・現金のいちばん厳しいもので決める', () => {
     const r = preTradeCheck(base)
     expect(r).toMatchObject({ ok: true, stop: 960, loss_limit_jpy: 8000, shares_100_unit: 100, cost_jpy: 100000, loss_if_stopped_jpy: 4000, target_3r: 1120 })

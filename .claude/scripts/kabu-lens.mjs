@@ -4026,8 +4026,8 @@ export function orderPlan({ cash: cn, settings = {}, trades = [], events = [], s
   // 11/30 本人と試す（12/15 に見直す）：小さめの会社の大きい自社株買いは、寄指の上限を settings.bbLimitHot（例 1.08）倍に（10年の口座全体で3つの期間とも良い。偶然でも出る範囲）
   const hotL = Number(settings.bbLimitHot) || 0
   // 12/15 本人と決定（evDipFirst）：発表までの5日で −5% 以下の株を先に（ほかの順はそのまま＝安定ソート）。12/18〜 試し：その次に買い残が4週で −10% 以下の自社株買い（settings.evMarginFirst が false なら止める）
-  const evRows = [...(events || [])].sort((a, b) => (!!a.waku - !!b.waku) || (isDipFirst(b) - isDipFirst(a)) || (settings.evMarginFirst === false ? 0 : isMarginFirst(b) - isMarginFirst(a))).filter(r => !r.skip && !held.has(String(r.code)) && !/訂正/.test(r.title || '') && !(r.kind === 'msales' && settings.msalesTrial === false) && !(r.waku && settings.wakuTrial === false)).map(r => hotL && r.kind === 'buyback' && r.small_hot && ok(r.close) ? { ...r, limit: tickFloor(r.close * hotL), limit_note: `小さめの会社の大きい自社株買いは終値×${hotL}（12/15 まで試し）` } : r)
-  for (const r of evRows) if (r.close_date && r.close_date !== today) stale.push(`企業の行動 ${r.name}（${r.code}）の終値が ${r.close_date} の分（今日の分でない）。寄指の値段は今日の終値で出し直す（自社株買い×1.03、ほかは×1.02）`)
+  const evRows = [...(events || [])].sort((a, b) => (!!a.waku - !!b.waku) || (isDipFirst(b) - isDipFirst(a)) || (settings.evMarginFirst === false ? 0 : isMarginFirst(b) - isMarginFirst(a))).filter(r => !r.skip && !held.has(String(r.code)) && !/訂正/.test(r.title || '') && !(r.kind === 'msales' && settings.msalesTrial === false) && !(r.waku && settings.wakuTrial === false)).map(r => hotL && r.kind === 'buyback' && r.small_hot && ok(r.close) ? { ...r, limit: tickFloor(r.close * hotL), limit_note: `小さめの会社の大きい自社株買いは終値×${hotL}（試し）` } : r)
+  for (const r of evRows) if (r.close_date && r.close_date !== today) stale.push(`企業の行動 ${r.name}（${r.code}）の終値が ${r.close_date} の分（今日の分でない）。寄指の値段は今日の終値で出し直す（自社株買い×1.04、小さめの会社の大きい自社株買い×${hotL || 1.04}、増配・受注・上方修正×1.02）`)
   const evCap = r => Math.min(posCap, ok(r.turnover_avg) ? r.turnover_avg * 0.015 : posCap)
   // 自社株買いの現金が足りなければ、含み益の小さいスイングを今夜のPTSで売る（3a'）
   const need = evRows.filter(r => r.kind === 'buyback' && !r.waku).reduce((a, r) => a + evCap(r), 0)
@@ -4943,7 +4943,7 @@ export async function miteReport(code, { price = null, state = null, stats = {},
         correlations.push({ code: pos.code, name: pos.name, corr: null })
       }
     }
-    kau = preTradeCheck({ code, price: px, atr: pk.volatility.atr, regime: pk.regime, overheat: pk.overheat.score, today, earningsDate: ne?.date || null, earningsEstimated: ne?.estimated, dilution: dl, settings: state.settings, positions: state.positions, buysToday: state.buysToday, correlations })
+    kau = preTradeCheck({ code, price: px, atr: pk.volatility.atr, regime: pk.regime, overheat: pk.overheat.score, today, earningsDate: ne?.date || null, earningsEstimated: ne?.estimated, dilution: dl, settings: state.settings, positions: state.positions, buysToday: state.buysToday, own: state.own, ownBuys: state.ownBuys, correlations })
   }
   const pc = v => (ok(v) ? `${v > 0 ? '+' : ''}${v}%` : '—')
   const fq = lg.fundamentals?.quarter
@@ -5048,6 +5048,16 @@ export function preTradeCheck(a) {
   if (ok(lossLimit) && riskPerShare > 0) caps.push(['損失の上限', Math.floor(lossLimit / riskPerShare)])
   if (ok(posLimit) && price > 0) caps.push(['1銘柄の上限', Math.floor(posLimit / price)])
   if (ok(st.cash) && price > 0) caps.push(['現金', Math.floor(st.cash / price)])
+  // 12/24 本人と決定：本人の判断（決まりの外）の買いは、1銘柄の金額の上限（settings.ownCapJpy）と、買い足し1回まで。a.own が false（決まりの候補）なら見ない。放置（frozen）の分は数えない
+  const ownCap = Number(st.ownCapJpy) || 0
+  const own = ownCap > 0 && a.own !== false
+  if (own && price > 0) {
+    const has = (a.positions || []).filter(x => x.code === a.code && !x.frozen).reduce((q, x) => q + (Number(x.entry) || 0) * (Number(x.qty) || 0), 0)
+    const room = Math.max(0, ownCap - has)
+    caps.push(['決まりの外の1銘柄の上限', Math.floor(room / price)])
+    if (room < price * 100) blocks.push(`決まりの外の買いの上限：1銘柄 ${ownCap.toLocaleString('ja-JP')}円まで${has ? `（すでに ${Math.round(has).toLocaleString('ja-JP')}円 分）` : ''}。100株で ${Math.round(price * 100).toLocaleString('ja-JP')}円 になり、上限を超える（12/24決定）`)
+    if (Number(a.ownBuys) >= 2) blocks.push(`買い足しの上限：この銘柄は決まりの外で、もう ${a.ownBuys}回 買っている（最初の1回と買い足し1回まで。12/24決定）`)
+  }
   caps.sort((x, y) => x[1] - y[1])
 
   const dds = drawdownStop(st)
@@ -6092,7 +6102,7 @@ async function main() {
         correlations.push({ code: pos.code, name: pos.name, corr: null })
       }
     }
-    const res = preTradeCheck({ code, price, atr: pk.volatility.atr, regime: pk.regime, overheat: pk.overheat.score, today, earningsDate: ne?.date || null, earningsEstimated: ne?.estimated, dilution, settings: state.settings, positions: state.positions, buysToday: state.buysToday, correlations })
+    const res = preTradeCheck({ code, price, atr: pk.volatility.atr, regime: pk.regime, overheat: pk.overheat.score, today, earningsDate: ne?.date || null, earningsEstimated: ne?.estimated, dilution, settings: state.settings, positions: state.positions, buysToday: state.buysToday, own: state.own, ownBuys: state.ownBuys, correlations })
     console.log(JSON.stringify({ code, name: d.name, as_of: pk.date_jst, last_close: pk.candle.close, regime: pk.regime, score: pk.scores.long, overheat: pk.overheat.score, buy_candidate: pk.buy_candidate, ...res, earnings_source: ne?.source || null }, null, 2))
     return
   }

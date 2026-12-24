@@ -17,6 +17,7 @@ argument-hint: <銘柄名かコード> [今の値段]（例: 4751 1359）／何�
 
 1. 銘柄名しか無いときは、記録帳に同梱の universe-wide.json か株探でコードを確かめる（分からなければ本人に聞く）。
 2. トレード記録帳（Artifact の list で題名「トレード記録帳」を探す）のデータベースを ArtifactData で読み、/kau と同じ形の状態ファイルをスクラッチパッドに作る（settings/main、trades の open（code, name, entry, last, qty, stop, style）。`frozen: true` は positions に入れない。date が今日の記録の数が buysToday）。
+   - 12/24〜 `settings` に ownCapJpy（決まりの外の1銘柄の上限。settings/main にある）も入れる。その晩の注文票・夕方の速報の「買う候補」に無い銘柄は決まりの外。注文票の候補なら `"own": false` を足す。決まりの外なら `"ownBuys"` に、今その銘柄を何回に分けて買っているか（記録を1件にまとめていても、約定の回数で。分からなければ1回だけ聞く）を入れる。positions には放置の印 frozen もそのまま入れる。
 3. 同じデータベースから settings の intraday_wide_stats・cands_stats・backtest を get し、スクラッチパッドのフォルダに `<名前>.json` で書く（無いものは書かない）。
 4. `node .claude/scripts/kabu-lens.mjs --mite <コード>[:今の値段] --state <状態ファイル> --stats-dir <フォルダ>` を実行する（本人が楽天の画面の今の値段を言ったら必ず `:値段` を付ける。業績は株探から自動で取る）。
 5. 次の形で、短く伝える（数字は結果のまま。取れなかったものは「確認できず」）。
