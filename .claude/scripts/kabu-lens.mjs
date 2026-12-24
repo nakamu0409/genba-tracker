@@ -3964,7 +3964,7 @@ export function pickSwingToSell(positions, cash, need) {
 export const EXPECT = {
   buyback_s2: { label: '自社株買い（良い条件2つ以上）', mu: 0.63, sd: 2.49, fill: 0.6, unit: '%' }, // 12/25 測り直し（決算の日のもれを直した後。寄指 終値×1.04。全体比。study_kday_leak SMALL=1）
   buyback_s1: { label: '自社株買い（良い条件1つ。買わない）', mu: 0.21, sd: 2.37, fill: 0.79, unit: '%' },
-  divup: { label: '増配', mu: 0.15, sd: 2.09, fill: 0.51, unit: '%' },
+  divup: { label: '増配', mu: 0.09, sd: 2.2, fill: 0.53, unit: '%' },
   split: { label: '株式分割（5日）', mu: 0.59, sd: 7.0, fill: 0.34, unit: '%', hold: true },
   swing: { label: 'スイングの候補（通過・途中の値段を含む）', mu: 0.11, sd: 1.78, unit: 'R' }
 }
