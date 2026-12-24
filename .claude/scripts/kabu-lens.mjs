@@ -3594,6 +3594,21 @@ export function nextDayOutcome(bars, rec, bench = []) {
   return out
 }
 
+/** 12/25〜 AIの点数（試し・見ているだけ。注文・株数・順番には使わない）：10年の企業の行動で学んだ直線の式。研究は swing/study_ml_lite.py（係数はその出力）。
+ *  発表日までの日足と種類だけで計算する。w＝[係数, 下限, 上限]、mid＝決まりで買うものの真ん中。mid より上が「高い」 */
+export const EVAI = { b: 1.0552, mid: 0.3875, w: { r5: [-0.02059, -20, 20], r20: [-0.00065, -40, 40], dev25: [0.00096, -25, 25], vol: [-0.14849, 0, 8], lt: [-0.01969, 17, 24] }, g: { buyback_s0: -0.0816, buyback_s1: -0.1011, buyback_s2: 0.3027, divup: -0.1115, kday_buyback: -0.1119, kday_divup: 0.1077, order: -0.1266, split: -0.2808 } }
+export function evAiScore(bars, date, group) {
+  if (!(group in EVAI.g)) return null
+  const w = bars.filter(b => b.date <= date).slice(-25), a = w[w.length - 1]
+  if (w.length < 25 || a.date !== date || !(a.c > 0)) return null
+  const avg = v => v.reduce((x, y) => x + y, 0) / v.length, d20 = w.slice(-20), t = avg(d20.map(b => b.c * b.v))
+  if (!(t > 0)) return null
+  const f = { r5: (a.c / w[19].c - 1) * 100, r20: (a.c / w[4].c - 1) * 100, dev25: (a.c / avg(w.map(b => b.c)) - 1) * 100, vol: avg(d20.map(b => (b.h / b.l - 1) * 100)), lt: Math.log(t) }
+  let s = EVAI.b + EVAI.g[group]
+  for (const [k, [c, lo, hi]] of Object.entries(EVAI.w)) s += c * Math.min(hi, Math.max(lo, f[k]))
+  return ok(s) ? round(s, 3) : null
+}
+
 /** nextDayOutcome の結果を group ごとの累計に足す（counted の記録は足さない）。寄指で約定しなかった分は filled に数えない */
 export function mergeNextDay(prev, recs) {
   const st = prev?.groups ? JSON.parse(JSON.stringify(prev)) : { groups: {} }
@@ -3608,6 +3623,10 @@ export function mergeNextDay(prev, recs) {
     g.sumOC = round(g.sumOC + (r.oc_pct || 0), 3)
     g.sumExOC = round(g.sumExOC + (r.ex_oc_pct || 0), 3)
     if (r.oc_pct > 0) g.winOC++
+    if (ok(r.ai)) {
+      const q = ((st.ai ||= {})[r.ai > EVAI.mid ? 'hi' : 'lo'] ||= { n: 0, sumOC: 0, sumExOC: 0, win: 0 })
+      q.n++; q.sumOC = round(q.sumOC + (r.oc_pct || 0), 3); q.sumExOC = round(q.sumExOC + (r.ex_oc_pct || 0), 3); if (r.oc_pct > 0) q.win++
+    }
     if (ok(r.hold_pct)) {
       g.nHold++
       g.sumHold = round(g.sumHold + r.hold_pct, 3)
@@ -5531,7 +5550,8 @@ async function main() {
       try {
         cache[r.code] ||= (await fetchYahoo(`${r.code}.T`, '6mo')).bars
         const o = nextDayOutcome(cache[r.code], r, bench)
-        records.push({ ...r, ...o, updated: true })
+        const ai = evAiScore(cache[r.code], r.date, r.group)
+        records.push({ ...r, ...o, ...(ai !== null ? { ai } : {}), updated: true })
       } catch (e) {
         records.push({ id: r.id, error: e.message })
       }

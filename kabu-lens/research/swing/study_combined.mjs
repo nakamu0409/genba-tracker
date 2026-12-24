@@ -325,9 +325,13 @@ try {
     return M.get(k)
   }
 } catch { /* 開示の本文が無い所では使わない */ }
+// MLP=<study_ml_events.py の書き出し>（12/25）：AIの点数（その日までの中の順位0〜1）。mlCut 未満は金額を mlLow 倍（0＝買わない）、mlOrder は点数の高い順（'same'＝今の並びの中で下の2割だけ後ろへ）
+const MLP = process.env.MLP ? JSON.parse(readFileSync(process.env.MLP, 'utf-8')) : {}
+const mlOf = e => MLP[`${e.code}|${e.date}|${e.kday ? 'k_' : ''}${e.kind}`] ?? null
 // divCond（12/25）：ふつうの増配（決算と別の日）の金額を、前の晩に分かる形で変える。{ devMax: 0（25日線からの%がこれ未満なら満額）, r20Max: 10（20日の騰落がこれ未満なら満額）, else: 当てはまらないときの倍 }
 const kMul = (e, P) => {
   const m = P.kindMul?.[e.kday ? 'kday_' + e.kind : e.kind] ?? 1, q = P.divCond
+  if (P.mlCut && (mlOf(e) ?? 1) < P.mlCut) return m * (P.mlLow ?? 0)
   if (!q || e.kind !== 'divup' || e.kday) return m
   const B = stocks[e.code].bars, c = B[e.i].c, ma = B.slice(e.i - 24, e.i + 1).reduce((t, x) => t + x.c, 0) / 25
   return m * ((q.devMax === undefined || (c / ma - 1) * 100 < q.devMax) && (q.r20Max === undefined || (c / B[e.i - 20].c - 1) * 100 < q.r20Max) ? 1 : q.else ?? 0)
@@ -594,6 +598,8 @@ function run(P) {
       // evPaceTop＝evDipFirst（下げた株が先）より上に置く
       if (P.evPaceMin) for (let q = evList.length - 1; q >= 0; q--) if (evList[q].kind === 'buyback' && (PACE(evList[q]) ?? 99) < P.evPaceMin) evList.splice(q, 1)
       if (P.evPaceTop) evList.sort((a, b) => ((PACE(a) ?? -1) >= P.evPaceTop ? 0 : 1) - ((PACE(b) ?? -1) >= P.evPaceTop ? 0 : 1))
+      if (P.mlOrder === 'top') evList.sort((a, b) => (mlOf(b) ?? .5) - (mlOf(a) ?? .5))
+      else if (P.mlOrder === 'same') evList.sort((a, b) => ((mlOf(a) ?? 1) < .2 ? 1 : 0) - ((mlOf(b) ?? 1) < .2 ? 1 : 0))
       if (P.evMarginFirst === 'top') evList.sort((a, b) => (mDown(a) ? 0 : 1) - (mDown(b) ? 0 : 1))
       // evAlloc（12/23 本人の問い：候補が2つ以上ある夜に、1つに集中するか2つに分けるか）：前の夜の時点で、寄指の上限の値段で株数を決めておく（本番の注文票と同じ。買えなかった分の現金は回さない）。
       //   'one'＝上から順に使えるだけ（今の本番）／'split'＝上の2つに半分ずつ・余りは上から／'reserve'＝2つ目の100株分を残して1つ目を買う

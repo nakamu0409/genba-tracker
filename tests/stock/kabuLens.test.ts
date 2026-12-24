@@ -6,7 +6,7 @@ import { isWakuTitle, wakuCheck, parseMonthlyOrderPdf, eventGrade as eventGrade2
   contentCapHow,
   closeProvisional,
   buybackPeriod,
-  parseBuybackPdf, halfOrder, pickReaction, drawdownStop, nikkeiFutBrief, pickYutaiEnd, isPreHoliday, nextTradingDate, crashSignal, worldBrief, parseTanshin, cashNow, healthCheck, prevTradingDate, taxSince, surgePullback, archiveMerge, lowExit, marksOutcomes, mergeMarks, nextDayOutcome, mergeNextDay, parseKabutanFinance, splitFiveMin, paperNew, paperStep, pickSwingToSell, keepEventRow, paperSummary, paperInputOf, paperInputFromFive, paperReplay, isBuybackTitle, tickFloor, tickCeil, pickBuybacks, buybackScore, pickEvents, isDividendUpTitle, isSplitTitle, earningsMomentum, intradayWideDay, mergeIntradayWide, intradayReplay, intradayView, intradayContext, intradayOutcome, mergeIntradayStats, parseDilution, summarizeDilution, afternoonResult, returnCorrelation, candidateRow, signalsReport, consideredOutcome, mergeConsideredStats, summarizeConsideredStats, estimateNextEarnings, parseIrbankHistory, parseMatsuiRanking, parseTdnetList, tagTdnet, kessanOutcome, mergeKessanStats, summarizeKessanStats, classifyKessan, parseKabutanKessanList, businessDaysBetween, parseKabutanEarningsDate, preTradeCheck, analyze, atr, backtest, chaseFeatures, chaseRisk, dipRisk, mergeMoverStats, parseKabutanNews, summarizeMoverStats, ema, evaluateSignal, isTseCode, parseKabutanMovers, parseKabutanRanking, parseKabutanStock, parseYahoo, parseYahooNow, percentRank, rma, rsi, sma, summarize, tradeCard, isMonthlySalesTitle, monthlyReportMonth, parseMonthlySalesTable, monthlySalesChange, monthlySalesEvent, mergeMonthlyReads } from '../../.claude/scripts/kabu-lens.mjs'
+  parseBuybackPdf, evAiScore, EVAI, halfOrder, pickReaction, drawdownStop, nikkeiFutBrief, pickYutaiEnd, isPreHoliday, nextTradingDate, crashSignal, worldBrief, parseTanshin, cashNow, healthCheck, prevTradingDate, taxSince, surgePullback, archiveMerge, lowExit, marksOutcomes, mergeMarks, nextDayOutcome, mergeNextDay, parseKabutanFinance, splitFiveMin, paperNew, paperStep, pickSwingToSell, keepEventRow, paperSummary, paperInputOf, paperInputFromFive, paperReplay, isBuybackTitle, tickFloor, tickCeil, pickBuybacks, buybackScore, pickEvents, isDividendUpTitle, isSplitTitle, earningsMomentum, intradayWideDay, mergeIntradayWide, intradayReplay, intradayView, intradayContext, intradayOutcome, mergeIntradayStats, parseDilution, summarizeDilution, afternoonResult, returnCorrelation, candidateRow, signalsReport, consideredOutcome, mergeConsideredStats, summarizeConsideredStats, estimateNextEarnings, parseIrbankHistory, parseMatsuiRanking, parseTdnetList, tagTdnet, kessanOutcome, mergeKessanStats, summarizeKessanStats, classifyKessan, parseKabutanKessanList, businessDaysBetween, parseKabutanEarningsDate, preTradeCheck, analyze, atr, backtest, chaseFeatures, chaseRisk, dipRisk, mergeMoverStats, parseKabutanNews, summarizeMoverStats, ema, evaluateSignal, isTseCode, parseKabutanMovers, parseKabutanRanking, parseKabutanStock, parseYahoo, parseYahooNow, percentRank, rma, rsi, sma, summarize, tradeCard, isMonthlySalesTitle, monthlyReportMonth, parseMonthlySalesTable, monthlySalesChange, monthlySalesEvent, mergeMonthlyReads } from '../../.claude/scripts/kabu-lens.mjs'
 
 type Bar = { date: string, o: number, h: number, l: number, c: number, v: number }
 
@@ -1862,6 +1862,23 @@ describe('orderPlan（夜の注文票の計算。11/25）', () => {
     expect(r.events).toEqual([])
     expect(r.events_dropped[0].why).toBe('現金が足りず100株も買えない')
     expect(r.cash_left).toBe(1000)
+  })
+})
+
+describe('evAiScore（AIの点数。見ているだけ。12/25）', () => {
+  const mk = (rng: number) => Array.from({ length: 30 }, (_, i) => ({ date: `2026-10-${String(i + 1).padStart(2, '0')}`, o: 1000, h: 1000 * (1 + rng / 100), l: 1000, c: 1000, v: 300000 }))
+  it('発表日までの日足だけで計算し、落ち着いた株ほど高い', () => {
+    const calm = evAiScore(mk(1), '2026-10-28', 'buyback_s2') as number
+    expect(calm).toBeGreaterThan(evAiScore(mk(6), '2026-10-28', 'buyback_s2') as number)
+    const later = mk(1); later[28] = { ...later[28]!, c: 5000, h: 9000, v: 9e9 }
+    expect(evAiScore(later, '2026-10-28', 'buyback_s2')).toBe(calm)
+    expect(evAiScore(mk(1), '2026-10-28', 'up')).toBeNull()
+    expect(evAiScore(mk(1), '2026-10-10', 'divup')).toBeNull()
+  })
+  it('買えた分だけ、高い・低いに分けて累計に足す', () => {
+    const r = (ai: number, filled: boolean) => ({ final: true, group: 'divup', filled, oc_pct: 1, ex_oc_pct: 0.5, ai })
+    const st = mergeNextDay({ groups: {} }, [r(EVAI.mid + 1, true), r(EVAI.mid - 1, true), r(EVAI.mid + 1, false)])
+    expect(st.ai).toEqual({ hi: { n: 1, sumOC: 1, sumExOC: 0.5, win: 1 }, lo: { n: 1, sumOC: 1, sumExOC: 0.5, win: 1 } })
   })
 })
 
