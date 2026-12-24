@@ -1903,6 +1903,20 @@ export function buybackPeriod(text, date) {
   return null
 }
 
+/**
+ * 決まりでは見送りの自社株買いを、発表の夜の PTS で安く買えたら候補にする（12/24 本人の希望：PTS でいくらまでならよいかで候補を広げたい）。参考。決まりの注文には入れない。
+ * 終値の+1%まで・翌日の引けで売る。10年の検証（swing/study_ev_pts.mjs。PTS の値段は本物の記録35件のずれから見積もり）：ほかの良い条件0 平均+0.55%・勝ち63%、良い条件1つ +0.73%・59%（どちらも3つの期間ともプラス）
+ * +3%までで平均はほぼ0になる。中身を読めない回・売出しと同じ日・市場で買わないもの・決算と同じ日は出さない
+ */
+export const PTS_REF_PCT = 1
+export function ptsRef(r) {
+  if (r?.kind !== 'buyback' || !r.skip || r.waku || r.offering || r.third_party || r.out_of_rule) return null
+  if (!(r.close > 0) || r.size_pct == null || !r.purpose || r.method !== '市場') return null
+  const limit = tickFloor(r.close * (1 + PTS_REF_PCT / 100))
+  const pts = Number(r.pts_price) > 0 ? Number(r.pts_price) : null
+  return { limit, pct: PTS_REF_PCT, sell: '翌日の引け', pts, over: pts !== null ? pts > limit : null }
+}
+
 /** 会社が1日に買う量の目安（12/24 本人の希望：候補にも出す）：総額を取得期間の営業日で割り、ふだんの売買代金（20日平均）に対する%。総額・期間・売買代金のどれかが無ければ null */
 export function buybackPace(amountOku, days, turnover) {
   if (!(amountOku > 0) || !(days > 0) || !(turnover > 0)) return null
@@ -4021,7 +4035,7 @@ export function orderPlan({ cash: cn, settings = {}, trades = [], events = [], s
     room = room0
     ;[evOrders, evDropped] = placeEvents()
   }
-  const evSkipped = (events || []).filter(r => r.skip).map(r => ({ code: r.code, name: r.name, why: (r.why || []).filter(w => !String(w).startsWith('目的：')).slice(-1)[0] || (r.why || []).slice(-1)[0] || '' }))
+  const evSkipped = (events || []).filter(r => r.skip).map(r => ({ code: r.code, name: r.name, why: (r.why || []).filter(w => !/^(目的：|夜の PTS|会社の1日の買い)/.test(String(w))).slice(-1)[0] || (r.why || []).slice(-1)[0] || '' }))
   // スイング（3・3b）
   let swRows = []
   // 12/23 本人と決定：スイングは本番から外す（settings.swingOff。10年の試算で増え方は同じ・本番は10回で勝ち1回）。候補の記録と練習口座は続ける。戻すときは false
@@ -4074,8 +4088,13 @@ export function orderPlan({ cash: cn, settings = {}, trades = [], events = [], s
       extra -= (q2 - o.qty) * o.limit
       o.qty_usdown = q2
     } }
+  // 12/24 本人の希望：見送りの自社株買いのうち、夜の PTS で安く買えたら候補になるもの（参考。株数は決まりの注文を出したあとに残る現金で。足りなければ、決まりの注文をやめた場合の株数を qty_alone に）
+  const evPts = (events || []).filter(r => !held.has(String(r.code)) && settings.ptsRef !== false).map(r => ({ r, p: ptsRef(r) })).filter(x => x.p).map(({ r, p }) => {
+    const q = c => lot(Math.min(evCap(r), Math.max(0, c)) / p.limit)
+    return { code: r.code, name: r.name, kind: r.kind, limit: p.limit, pct: p.pct, sell: p.sell, pts: p.pts, over: p.over, qty: q(cash), qty_alone: q(cash0), size_pct: r.size_pct ?? null, pace_pct: r.pace_pct ?? null, why_skip: (r.why || []).filter(w => !/^(目的：|夜の PTS|会社の1日の買い)/.test(String(w)))[0] || '' }
+  })
   const swNote = swOff ? 'スイングは本番から外した（12/23〜。候補の記録だけ続ける）' : swRows.length === 0 ? 'スイングの候補なし' : swOrders.length ? null : tooBig === swRows.length - blocked.length ? 'どれも100株で1回の損の上限を超える' : room <= 0 ? '損の合計の空きが無い' : '現金・空きが足りない'
-  return { today, stale, sox20: sox ? { ...sox, on: soxOn, note: soxOn ? `SOX の20日が ${sox.pct}%（−10%以下）：自社株買い・増配の株数を ×1.5 にした（NASDAQ の ×1.5 と重ねがけ）` : null } : null, cash_start: cn.cash, room_start: cn.risk_room, risk_one: riskOne, pos_cap: posCap, dd_half: !!cn.dd_half, dd_half_note: cn.dd_half_note ?? null, bunbai: bnOrders, bunbai_dropped: bnDropped, pts_sells: sells, events: evOrders, events_dropped: evDropped, events_skipped: evSkipped, swing: swOrders, swing_candidates: swRows.length, swing_cut_by_filter: swCut.length, swing_blocked_earnings: blocked, swing_ref: swOrders.length ? null : ref, swing_note: swNote, room_left: Math.round(room), cash_left: Math.round(cash) }
+  return { today, stale, sox20: sox ? { ...sox, on: soxOn, note: soxOn ? `SOX の20日が ${sox.pct}%（−10%以下）：自社株買い・増配の株数を ×1.5 にした（NASDAQ の ×1.5 と重ねがけ）` : null } : null, cash_start: cn.cash, room_start: cn.risk_room, risk_one: riskOne, pos_cap: posCap, dd_half: !!cn.dd_half, dd_half_note: cn.dd_half_note ?? null, bunbai: bnOrders, bunbai_dropped: bnDropped, pts_sells: sells, events: evOrders, events_dropped: evDropped, events_skipped: evSkipped, events_pts: evPts, swing: swOrders, swing_candidates: swRows.length, swing_cut_by_filter: swCut.length, swing_blocked_earnings: blocked, swing_ref: swOrders.length ? null : ref, swing_note: swNote, room_left: Math.round(room), cash_left: Math.round(cash) }
 }
 
 export function paperStep(prev, { date, stocks = {}, cands = [], buybacks = [], usBear = false }) {
@@ -5725,6 +5744,8 @@ async function main() {
     if (!uniSet) for (const r of rows) if (['buyback', 'divup', 'revup'].includes(r.kind) && Number(r.turnover_avg) < 5e7) { r.out_of_rule = true; r.why = [...(r.why || []), `決まりの外：20日平均の売買代金 約${Math.round(Number(r.turnover_avg) / 1e4)}万円（5,000万円未満。--universe ありなら出ない）`] }
     // 12/1 本人と決定（12/2 直した）：同じ日の株式の売出しは見送る
     for (const r of rows) { const why = eventExtraSkip(r); if (why) { r.skip = true; r.small_hot = false; r.purpose_add = false; r.why = [...(r.why || []), why] } }
+    // 12/24：見送りの自社株買いも、夜の PTS で安く買えるなら参考の候補（why の頭に出すので、夕方の速報の「見送り」の行にも出る）
+    for (const r of rows) { const pr = ptsRef(r); if (pr) { r.pts_ref = pr; r.why = [`夜の PTS で ${pr.limit.toLocaleString('ja-JP')}円（終値+${pr.pct}%）までなら参考の候補・翌日の引けで売る`, ...(r.why || [])] } }
     for (const r of rows) if (!r.skip && r.kind !== 'msales') Object.assign(r, eventGrade(r))
     for (const r of rows) if (r.waku && !r.skip) r.grade_how = `${r.badge}｜金額はいつもの半分・上限は終値×1.04。${r.grade_how}`
     // 12/9 本人の希望：決算が良い日の増配（試し）には特別な印「★決算増配」を付ける（見出しの頭と grade_how の頭に出る）
