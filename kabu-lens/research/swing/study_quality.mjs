@@ -1,0 +1,23 @@
+// 12/25 本人「会社分析とかもっと力入れたい」：会社の中身（割安さ・もうけ・財務・伸び）で、発表の翌日の成績と、長く持ったときの成績が変わるか
+// 決算の数字は年度末の3か月後から使う（先の情報を使わない）。値は 1306 比%。前半＝2024年まで、後半＝2025年から
+import { readFileSync } from 'node:fs'
+import { loadAll, mean, fmt } from './lib_signals.mjs'
+const fin = JSON.parse(readFileSync(new URL('../fin5.json', import.meta.url), 'utf-8'))
+const { stocks, bench, events } = loadAll({ withSwing: false, withSmall: true, evMinTurn: 5e7, withOrders: true }), bi = new Map(bench.map((b, i) => [b.date, i]))
+const Y = {}; for (const [c, o] of Object.entries(fin)) Y[c] = Object.keys(o).sort().map(k => { const [y, m] = k.split('/').map(Number), d = new Date(Date.UTC(y, m + 3, 1)); return { from: d.toISOString().slice(0, 10), ...o[k] } })
+const ma = (B, i, n) => { let s = 0; for (let k = i - n + 1; k <= i; k++) s += B[k].c; return s / n }
+function fac(c, date, px) { const l = (Y[c] || []).filter(y => y.from <= date); if (!l.length) return null; const a = l.at(-1), p = l.at(-2) || {}; if (date > (Number(a.from.slice(0, 4)) + 1) + a.from.slice(4, 8) + '28') return null
+  const sh = a.EPS ? a['純利益'] / a.EPS : null, cap = sh > 0 ? sh * px : null, g = (x, y) => y > 0 && x !== undefined ? (x / y - 1) * 100 : null, op = a['営業利益'] ?? a['経常利益']
+  const f = { '割安(PBR低い)': a.BPS > 0 ? -px / a.BPS : null, '割安(利益÷株価)': a.EPS !== undefined ? a.EPS / px : null, 'ROE高い': a.ROE ?? null, '自己資本比率高い': a['自己資本比率'] ?? null, '売上の伸び': g(a['売上高'], p['売上高']), '利益の伸び': g(op, p['営業利益'] ?? p['経常利益']), '現金の多さ(÷時価総額)': cap && a['現金同等物'] ? (a['現金同等物'] - (a['短期借入金'] || 0) - (a['長期借入金'] || 0)) / cap : null, '会社が小さい': cap ? -cap : null }
+  return f }
+const show = (n, r, k, cl) => { r = r.filter(x => x.v !== null && Number.isFinite(x.v) && Number.isFinite(x[k])); if (r.length < 90) return console.log(n, r.length, '少ない'); const s = [...r].sort((a, b) => a.v - b.v), q = Math.floor(r.length / 3), lo = s.slice(0, q), hi = s.slice(-q)
+  const d = (h, l) => mean(h.map(x => x[k])) - mean(l.map(x => x[k])), M = {}; for (const [w, z] of [[hi, 1], [lo, -1]]) for (const x of w) { const m = M[cl(x)] ||= [0, 0, 0, 0]; z > 0 ? (m[0] += x[k], m[1]++) : (m[2] += x[k], m[3]++) }
+  const v = (g) => { const m = mean(g), sd = Math.sqrt(mean(g.map(x => (x - m) ** 2))); return sd * sd / g.length }; let t; if (cl.month) { const e = Object.values(M).filter(m => m[1] && m[3]).map(m => m[0] / m[1] - m[2] / m[3]); t = mean(e) / Math.sqrt(v(e)) } else t = d(hi, lo) / Math.sqrt(v(hi.map(x => x[k])) + v(lo.map(x => x[k])))
+  const P = f => { const h = hi.filter(f), l = lo.filter(f); return h.length && l.length ? fmt(d(h, l)) : '—' }; console.log('  ', n.padEnd(12), r.length, '下1/3', fmt(mean(lo.map(x => x[k]))), '上1/3', fmt(mean(hi.map(x => x[k]))), '差', fmt(d(hi, lo)), 't', t.toFixed(1), '前半', P(x => x.d < '2025'), '後半', P(x => x.d >= '2025')) }
+const E = []; for (const e of events) { if (e.date < '2022-07-01' || e.kind === 'split') continue; const B = stocks[e.code].bars, a = B[e.i], b = B[e.i + 1]; if (!b || b.h === b.l || a.c < 80) continue; const m = e.kday && e.kind === 'divup' ? 1.10 : e.kind === 'buyback' ? 1.04 : 1.02; if (b.o > a.c * m) continue
+  const f = fac(e.code, e.date, a.c), j = bi.get(b.date); if (!f || j === undefined) continue; const w = B[e.i + 20], jw = w && bi.get(w.date); E.push({ d: e.date, k: e.kind + (e.kday ? '★' : ''), s: e.score, f, y1: (b.c / b.o - bench[j].c / bench[j].o) * 100, y20: jw ? (w.c / b.o - bench[jw].c / bench[j].o) * 100 : NaN }) }
+const one = () => (x => x.d), names = Object.keys(E[0].f); const ev = (t, g, k) => { console.log('\n' + t, g.length, '平均', fmt(mean(g.map(x => x[k]).filter(Number.isFinite)))); for (const n of names) show(n, g.map(x => ({ d: x.d, v: x.f[n], [k]: x[k] })), k, x => x.d) }
+ev('発表の翌日 寄り→引け（決まりの種類ぜんぶ）', E, 'y1'); ev('うち自社株買い（決算と別の日）', E.filter(x => x.k === 'buyback'), 'y1'); ev('うち★決算増配', E.filter(x => x.k === 'divup★'), 'y1'); ev('発表の翌日の寄り→20日後', E, 'y20')
+const L = []; const mon = x => x.d.slice(0, 7); mon.month = 1
+for (const c of Object.keys(Y)) { const s = stocks[c]; if (!s) continue; let last = ''; for (let i = 60; i < s.bars.length - 61; i++) { const b = s.bars[i], m = b.date.slice(0, 7); if (b.date < '2022-07-01' || m === last) continue; last = m; if (s.turn[i] < 5e7 || b.c < 80) continue; const f = fac(c, b.date, b.c), w = s.bars[i + 60], j = bi.get(b.date), k = bi.get(w.date); if (!f || j === undefined || k === undefined) continue; L.push({ d: b.date, f, y60: (w.c / b.c - bench[k].c / bench[j].c) * 100 }) } }
+console.log('\n発表に関係なく、月に1回買って60日（約3か月）持つ', L.length, '平均', fmt(mean(L.map(x => x.y60)))); for (const n of names) show(n, L.map(x => ({ d: x.d, v: x.f[n], y60: x.y60 })), 'y60', mon)
