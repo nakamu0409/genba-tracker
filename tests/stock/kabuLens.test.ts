@@ -2327,3 +2327,40 @@ describe('月次の売上（12/22〜 試し）', () => {
     expect(orderPlan({ cash, settings: { msalesTrial: false }, trades: [], events: [e], scan: { date: '2026-12-22', rows: [] }, today: '2026-12-22' } as any).events.length).toBe(0)
   })
 })
+
+it('parseKabutanKessanList: 広告で2つに分かれた表も両方読み、&amp;page= のページ数も読む（12/25）', () => {
+  const row = (c: string) => `<tr><td><time datetime="2026-12-25T15:00:00+09:00">x</time></td><td data-code="${c}">${c}</td><td><a href="#">見本社、今期経常を12％上方修正</a></td></tr>`
+  const r = parseKabutanKessanList(`<table class="s_news_list mgbt0">${row('9998')}</table><div>広告</div><table class="s_news_list">${row('9999')}</table><a href="?category=3&amp;page=4">4</a>`)
+  expect(r.rows.map((x: { code: string }) => x.code)).toEqual(['9998', '9999'])
+  expect(r.last_page).toBe(4)
+})
+
+describe('会社カード（12/25）', () => {
+  const row = (tag: string, c: string[]) => `<tr>${c.map(x => `<${tag}>${x}</${tag}>`).join('')}</tr>`
+  const table = (h: string[], rows: string[][]) => `<table>${row('th', h)}${rows.map(r => row('td', r)).join('')}</table>`
+  const A = ['決算期', '売上高', '営業益', '経常益', '最終益', '修正1株益', '修正1株配', '発表日']
+  const fin = (mark: string, fc: string) => table(['PER', 'PBR', '利回り', '信用倍率'], [['9.0倍', '0.63倍', '4.56％', '76.8倍'], ['時価総額', '285億円']])
+    + table(A, [[`<span class="kubun1">${mark}&nbsp;</span>2025.03`, '100', '10', '10', '7', '20', '5', '25/05/13'], [`<span class="kubun1">${mark}&nbsp;予</span>2026.03`, '110', fc, fc, '6', '18', '5', '25/11/13']])
+    + table(['決算期', '１株純資産', '自己資本比率', '総資産', '自己資本', '剰余金', '有利子負債倍率', '発表日'], [[`<span class="kubun1">${mark}</span>2025.03`, '500', '65.0', '1000', '650', '300', '0.1', '25/05/13']])
+  it('連結の印が付いていても利益と予想を読み、良い所・気になる所を出す', async () => {
+    const { companyCard } = await import('../../.claude/scripts/kabu-lens.mjs')
+    for (const mark of ['', '連']) {
+      const c = companyCard(fin(mark, '8'), '', [['2025-01-10', 'b', 2, 1, 3], ['2025-06-10', 'k', 1, -2, null]], '2025-06-10')
+      expect(c.pbr).toBe(0.63)
+      expect(c.profits).toEqual([{ y: '2025.03', v: 10 }, { y: '2026.03', v: 8, f: true }])
+      expect(c.equity_pct).toBe(65)
+      expect(c.good.join()).toContain('PBR 0.63倍')
+      expect(c.bad.join()).toContain('減益予想')
+      expect(c.bad.join()).toContain('76.8倍')
+      expect(c.past).toMatchObject({ n: 2, win: 1, avg_oc: -0.5, avg_d20: 3 })
+      expect(c.past.rows[0].d).toBe('2025-06-10')
+    }
+    expect(companyCard(fin('連', '-3'), '').bad.join()).toContain('赤字の予想')
+  })
+  it('20日後は発表の翌営業日の寄りから20営業日目の引け。足りなければ null', async () => {
+    const { cardResult } = await import('../../.claude/scripts/kabu-lens.mjs')
+    const mk = (n: number, k: number) => Array.from({ length: n }, (_, i) => ({ date: `2026-01-${String(i + 1).padStart(2, '0')}`, o: 100, h: 200, l: 50, c: 100 + i * k }))
+    expect(cardResult('2026-01-01', mk(21, 1), mk(21, 0.5))).toEqual({ r20: 20, x20: 10, r20_to: '2026-01-21' })
+    expect(cardResult('2026-01-01', mk(20, 1), mk(20, 0.5))).toBe(null)
+  })
+})

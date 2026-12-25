@@ -1193,7 +1193,8 @@ export function classifyKessan(title) {
 
 /** 株探の「決算速報」の一覧（1ページ分）を読む */
 export function parseKabutanKessanList(html) {
-  const table = String(html).match(/<table class="s_news_list[^"]*">([\s\S]*?)<\/table>/)?.[1] || ''
+  // 12/25 直した：1ページの一覧は広告をはさんで2つの表に分かれている。前は1つ目（10件）だけ読んでいた
+  const table = [...String(html).matchAll(/<table class="s_news_list[^"]*">([\s\S]*?)<\/table>/g)].map(m => m[1]).join('')
   const rows = []
   for (const tr of table.split(/<tr>/).slice(1)) {
     const time = tr.match(/<time datetime="([^"]+)"/)?.[1]
@@ -1203,7 +1204,7 @@ export function parseKabutanKessanList(html) {
     if (!time || !code || !title || /…$/.test(title)) continue
     rows.push({ code, time: time.slice(0, 16), category, title, ...classifyKessan(title) })
   }
-  const pages = [...String(html).matchAll(/[?&]page=(\d+)/g)].map(m => Number(m[1]))
+  const pages = [...String(html).matchAll(/(?:[?&]|&amp;)page=(\d+)/g)].map(m => Number(m[1]))
   return { rows, last_page: pages.length ? Math.max(...pages) : 1 }
 }
 
@@ -1272,6 +1273,61 @@ export function parseKabutanCumQ(html) {
   const cum = table('累計決算【実績】').map(r => ({ period: r.period, sales: num(r.tds[0]), op: num(r.tds[1]), progress: num(r.tds[5]), date: r.tds[6] || null }))
   const q = table('3ヵ月決算【実績】').map(r => ({ period: r.period, sales: num(r.tds[0]), op: num(r.tds[1]), date: (r.tds[6] || '').slice(0, 8) || null }))
   return { cum, q }
+}
+
+/**
+ * 会社カード（12/25 本人「会社分析とかもっと力入れたい」）：株探の決算ページ（fin）と個別ページ（main）から、割安さ・利益の推移・財務・進捗をまとめる。
+ * past は past_events.json の1社分。買う量・順番・上限には使わない（検証では翌日の成績と関係が無かった）。
+ */
+export function companyCard(fin, main, past = null, pastTo = null) {
+  // 連結・単独・IFRS の印（連・単・Ｉ など）が期の前に付く会社がある。印だけ消す
+  fin = String(fin).replace(/(<span class="kubun1">)([^<]*)/g, (_, a, b) => a + (/予/.test(b) ? '予 ' : ''))
+  const cells = t => (t.match(/<tr[\s\S]*?<\/tr>/g) || []).map(tr => [...tr.matchAll(/<t[hd][^>]*>([\s\S]*?)<\/t[hd]>/g)].map(m => strip(m[1]).replace(/\s+/g, ' ')))
+  const nv = t => { const m = String(t ?? '').replace(/[,％%倍]/g, '').trim(); return /^[-+]?\d+(\.\d+)?$/.test(m) ? Number(m) : null }
+  const tables = (String(fin).match(/<table[\s\S]*?<\/table>/g) || []).map(cells)
+  const byHead = (...k) => tables.find(t => { const h = (t[0] || []).join('').replace(/\s+/g, ''); return k.every(x => h.includes(x)) })
+  const st = parseKabutanStock(main)
+  const v = byHead('PER', 'PBR', '利回り')
+  const out = { name: st.name, price: st.price, per: nv(v?.[1]?.[0]), pbr: nv(v?.[1]?.[1]), yield_pct: nv(v?.[1]?.[2]), margin_ratio: nv(v?.[1]?.[3]), cap: v?.[2]?.[1] || null }
+  const an = parseKabutanFinance(fin).annual
+  const key = an.some(a => ok(a.ord) && !a.forecast) && an.filter(a => a.forecast).every(a => ok(a.ord)) ? 'ord' : an.some(a => ok(a.op)) && an.filter(a => a.forecast).every(a => ok(a.op)) ? 'op' : 'net'
+  out.profit_kind = { ord: '経常利益', op: '営業利益', net: '最終利益' }[key]
+  out.profits = an.slice(-6).map(a => ({ y: a.period, v: a[key], ...(a.forecast ? { f: true } : {}) })).filter(a => ok(a.v))
+  const act = out.profits.filter(a => !a.f), fc = out.profits.find(a => a.f), la = act[act.length - 1]
+  out.fc_yoy = fc && la && la.v > 0 ? round((fc.v / la.v - 1) * 100, 1) : null
+  const bs = (byHead('自己資本', '総資産', '有利子') || []).filter(r => /^\d/.test(r[0] || '')).pop()
+  out.equity_pct = nv(bs?.[2]); out.debt_ratio = nv(bs?.[6])
+  const cf = (byHead('営業CF', '現金') || []).filter(r => /^\d/.test(r[0] || ''))
+  out.op_cf = cf.map(r => nv(r[3])).filter(ok); out.cash_pct = nv(cf[cf.length - 1]?.[7])
+  const pv = kessanPreview(parseKabutanCumQ(fin))
+  for (const k of ['progress_now', 'progress_past_avg', 'progress_diff', 'last_q', 'last_q_op_yoy']) if (ok(pv[k])) out[k] = Math.round(pv[k]); else if (typeof pv[k] === 'string') out[k] = pv[k]
+  const mg = parseKabutanMargin(main); out.buy_chg4 = mg.buy_chg4
+  const bank = ok(out.equity_pct) && out.equity_pct < 12 && !an.some(a => ok(a.op))
+  out.bank = bank
+  const good = [], bad = []
+  if (ok(out.pbr)) { if (out.pbr < 1) good.push(`PBR ${out.pbr}倍で、純資産より安い`); else if (out.pbr >= 3) bad.push(`PBR ${out.pbr}倍で高め`) }
+  if (ok(out.per)) { if (out.per > 0 && out.per < 10) good.push(`予想PER ${out.per}倍で低め`); else if (out.per >= 30) bad.push(`予想PER ${out.per}倍で高め`) }
+  if (ok(out.fc_yoy)) { if (out.fc_yoy >= 10) good.push(`今期の${out.profit_kind}は +${out.fc_yoy}% の予想`); else if (out.fc_yoy < 0) bad.push(`今期の${out.profit_kind}は ${out.fc_yoy}% の減益予想`) }
+  if (fc && fc.v < 0) bad.push('今期は赤字の予想'); else if (la && la.v < 0) bad.push('前期は赤字')
+  if (ok(out.progress_diff)) { if (out.progress_diff >= 10) good.push(`進捗 ${out.progress_now}%（例年 ${out.progress_past_avg}%）で早い`); else if (out.progress_diff <= -10) bad.push(`進捗 ${out.progress_now}%（例年 ${out.progress_past_avg}%）で遅い`) }
+  if (ok(out.last_q_op_yoy)) { if (out.last_q_op_yoy >= 30) good.push(`直近の3か月の営業益は前年比 +${out.last_q_op_yoy}%`); else if (out.last_q_op_yoy <= -30) bad.push(`直近の3か月の営業益は前年比 ${out.last_q_op_yoy}%`) }
+  if (!bank && ok(out.equity_pct)) { if (out.equity_pct >= 60) good.push(`自己資本比率 ${out.equity_pct}% で財務が厚い`); else if (out.equity_pct < 20) bad.push(`自己資本比率 ${out.equity_pct}% で借金に頼りぎみ`) }
+  if (!bank && out.op_cf.length && out.op_cf[out.op_cf.length - 1] < 0) bad.push('直近の年度は本業の現金がマイナス')
+  if (ok(out.margin_ratio) && out.margin_ratio >= 20) bad.push(`信用の買い残が売り残の ${out.margin_ratio}倍で、上で売りが出やすい`)
+  if (ok(out.buy_chg4) && out.buy_chg4 >= 30) bad.push(`信用の買い残が4週で +${out.buy_chg4}%`)
+  out.good = good; out.bad = bad
+  if (past?.length) { const oc = past.map(r => r[3]), d = past.map(r => r[4]).filter(ok); out.past = { to: pastTo, n: past.length, win: oc.filter(x => x > 0).length, avg_oc: round(oc.reduce((a, b) => a + b, 0) / oc.length, 2), avg_d20: d.length ? round(d.reduce((a, b) => a + b, 0) / d.length, 2) : null, rows: past.slice(-5).reverse().map(r => ({ d: r[0], k: r[1], gap: r[2], oc: r[3], d20: r[4] })) } }
+  return out
+}
+
+/** 会社カードの20日後（練習の記録だけ）：発表の翌営業日の寄り→20営業日目の引け、1306 との差。まだ20日たっていなければ null */
+export function cardResult(date, bars, bench) {
+  const i = (bars || []).findIndex(b => b.date > date)
+  if (i < 0 || i + 19 >= bars.length) return null
+  const a = bars[i], z = bars[i + 19], ba = (bench || []).find(b => b.date === a.date), bz = (bench || []).find(b => b.date === z.date)
+  if (!(a.o > 0) || !(z.c > 0) || !ba || !bz) return null
+  const r = (z.c / a.o - 1) * 100
+  return { r20: round(r, 2), x20: round(r - (bz.c / ba.o - 1) * 100, 2), r20_to: z.date }
 }
 
 /** 決算の前に見る目安（検証していない。参考） */
@@ -5587,6 +5643,32 @@ async function main() {
       }
     }
     console.log(JSON.stringify(await kessanResult(JSON.parse(readFileSync(file, 'utf-8')), prev), null, 2))
+    return
+  }
+  if (args.includes('--card')) {
+    // --card <コード...> [--past past_events.json]：会社カード。[{code, ...}]。取れない会社は error
+    const pf = args.includes('--past') ? JSON.parse(readFileSync(args[args.indexOf('--past') + 1], 'utf-8')) : null
+    const res = []
+    for (const code of args.filter((a, i) => !a.startsWith('--') && args[i - 1] !== '--past').map(a => a.toUpperCase()).filter(isTseCode)) {
+      try {
+        const fin = await fetchText(`https://kabutan.jp/stock/finance?code=${code}`); await sleep(400)
+        const main = await fetchText(`https://kabutan.jp/stock/?code=${code}`); await sleep(400)
+        const c = companyCard(fin, main, pf?.rows?.[code], pf?.to)
+        res.push(c.pbr === null && !c.profits.length ? { code, error: '株探の決算ページを読めなかった' } : { code, ...c })
+      } catch (e) { res.push({ code, error: e.message }) }
+    }
+    console.log(JSON.stringify(res, null, 1))
+    return
+  }
+  if (args.includes('--card-result')) {
+    // --card-result cards.json（記録帳の cards：[{id, code, date, x20}]）：20営業日たった分だけ [{id, r20, x20, r20_to}]
+    const list = JSON.parse(readFileSync(args[args.indexOf('--card-result') + 1], 'utf-8')).map(x => ({ ...(x.data || x), id: x.id }))
+    const due = list.filter(x => x.date && !ok(x.x20) && Date.now() - Date.parse(x.date) > 27 * 864e5), res = []
+    if (due.length) {
+      const bench = (await fetchYahoo('1306.T', '1y')).bars
+      for (const x of due) { try { const r = cardResult(x.date, (await fetchYahoo(`${x.code}.T`, '1y')).bars, bench); if (r) res.push({ id: x.id, ...r }) } catch (e) { res.push({ id: x.id, error: e.message }) } await sleep(300) }
+    }
+    console.log(JSON.stringify(res))
     return
   }
   if (args.includes('--kessan-cal')) {
