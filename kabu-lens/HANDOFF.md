@@ -213,10 +213,10 @@ node .claude/scripts/kabu-lens.mjs --evaluate signals.json   # 買い候補の�
 ### 調べもののデータのしまい場所（記録帳の asset）
 
 - `kabu-lens/research/*.json`・`day/*.json`・`swing/bench1306.json` は git に入らず、コンテナが消えると無くなる。2026-11-20 に記録帳の asset へしまった（本人の許可あり。売買の記録は asset に入れない）。
-- しまい方：gzip → base64 → 14MB ごとの `.txt`（asset は `.gz` を受け付けない）。小さいファイルは `{name: base64}` の JSON 1つにまとめた。
-- どの asset がどのファイルかは、記録帳の DB の `research_store`（doc_id はしまった日）。files[] に path・sha256・parts（順番どおりの asset id）か bundle。
-- 戻すとき：`research_store` の最新 doc を index.json に保存 → Artifact の read（`path` に asset id）で全部落とす → `node kabu-lens/research/restore_data.mjs index.json <落とした先>`。sha256 が合わないものは書かない。
-- しまい直すとき（データが増えたら月1くらい）：同じ手順で新しい日付の doc を作る。古い asset は新しい doc ができてから消してよい（容量の節約）。
+- **12/27 しまい方を作り直した**（研究の日が「文字の asset は1つ 4,194,304 バイトまでしか読めない」で止まったため）。日足は前の日との差にしてから brotli で縮め、1つ 3.9MB の `.txt` に切る（13個148MB → 18個67MB。部品は `store_codec.mjs`）。
+- 分ける：`node kabu-lens/research/pack_data.mjs <出力> core`（研究の日が使う組）／`extra`（1時間足・5分足など）。できた plan.json の parts を asset の id に替えて、DB の `research_store/latest`（core）・`research_store/extra` に入れる（v: 2）。日付の名前の doc は古い形。
+- 戻す：`research_store/latest` を db_get（as_file）→ parts を全部 read_asset（max_bytes 4194304）→ `node kabu-lens/research/restore_data.mjs <db_get の結果のファイル> <read_asset の結果が並ぶフォルダ>`。道具の説明の文が付いたままでよい。欠けた番号は × で id を出す。
+- 古い形の asset（11/20〜12/15、約580MB）はまだ消していない。
 - しまっていないもの：`bars.json`・`day/paper_backfill*.json`・`day/events_down.json`（取り直せる・小さい）。
 
 ### J-Quants（2026-11-20 から。本人が Free で登録）
@@ -715,7 +715,7 @@ node .claude/scripts/kabu-lens.mjs --evaluate signals.json   # 買い候補の�
 
 ## 研究の日（12/15 本人の希望「進化し続けるAIであって欲しい」→「研究の日はほしい」）
 - 毎週日曜の昼に、定期実行（新しいセッション）が一人で案を1〜2個、口座全体10年（study_combined の WHATIF）で試し、記録帳の collection "research_log"（doc_id＝日付）に残す。合格（前半・後半・直近の3つとも土台より良い）のときだけスマホに知らせる。決まりは変えない。
-- 定期実行のセッションにはリポジトリが無いので、公開のリポジトリをこのブランチで clone して読むだけ（commit しない）。gitignore のデータは記録帳の asset から戻す：research_store の一番新しい doc（12/15 版は値段 12/14 まで・30ファイル。world/ の GSPC・SOX・VIX なども bundle に入れた）→ restore_data.mjs。値段は extend_data.mjs（新しく足した。wide・wide_small・bench1306・world の3つをきのうまで）で足す。データを入れ直すときは pack_data.mjs で分けて asset に上げ、research_store に新しい doc を足す。
+- 定期実行のセッションにはリポジトリが無いので、公開のリポジトリをこのブランチで clone して読むだけ（commit しない）。gitignore のデータは記録帳の asset から戻す：research_store/latest（12/27 から。古い形の 12/15 版は値段 12/14 まで・30ファイル。world/ の GSPC・SOX・VIX なども bundle に入れた）→ restore_data.mjs。値段は extend_data.mjs（新しく足した。wide・wide_small・bench1306・world の3つをきのうまで）で足す。データを入れ直すときは pack_data.mjs で分けて asset に上げ、research_store に新しい doc を足す。
 - 土台の設定は記録帳の settings/research_base（資金の額が入るのでコミットしない）。本番の決まりを変えたら、research_base も直す。
 - 次の会話で research_log を読み、結果をこのファイルに写す（合格の案は本人に出す）。
 - **12/15 本人の決定で本番に入れた（ruleVersion 2026-12-15）：evDipFirst**。企業の行動が同じ日に何件も出て現金が足りないとき、発表までの5日（終値どうし）で −5% 以下だった株を先に買う。--buyback の行に r5 を足し、行の並び（skip の次）と orderPlan の evRows の並びで先に置く（isDipFirst）。寄指の値段・株数・売り方は同じ。注文票の why に「発表までの5日で ◯%（下げていた株を先に買う）」。settings/main の ruleLog と settings/research_base（研究の日の土台。cfg に evDipFirst: true）も直した。
@@ -969,3 +969,7 @@ node .claude/scripts/kabu-lens.mjs --evaluate signals.json   # 買い候補の�
   - 過去の発表：`kabu-lens/research/make_past_events.mjs <出力>`（10年・2,546社・10,245回、費用なし、2026-11-19 まで）。記録帳のファイル past_events.json として置く。1月下旬の銘柄一覧の作り直しのときに一緒に作り直す。
   - 練習の記録は、PBR 1倍より下と1倍以上で x20 を比べる。30回ずつたまったら本人が見る。最初の答えは1月下旬。
 - 12/26 **株探の決算速報が1ページの前半しか読めていなかったのを直した**（12/25 の夕方の定期実行が記録帳のスクリプトで直していたものを、リポジトリにも取り込み、試験を足した）：表が広告で2つに分かれ、ページ数も `&amp;page=` で読めず、12/25 は32件中10件だけだった。決算と同じ日の増配・上方修正の候補がもれていた。過去の検証はこの読み取りを使っていない。記録帳のスクリプトは定期実行も直すことがあるので、公開の前に list_files の sha256 をリポジトリの版と比べる。
+- 12/27 **研究の日が止まった → 直した**。(1) データのしまい方（上の「しまい場所」）。何も無い写しに戻して、手元と同じ数字が出ることを確認。(2) **土台が古かった**：research_base が 12/15 のままで、12/23 の本番の変更・試算のまちがいの修正（お金の2回使い、決算の日の先読み）が入っていなかった。12/20 のコードなら前の土台 71.4／94.5% がそのまま再現する。今のコードと今の本番では **前半 51.8・後半 58.5・直近 65.7%、10年 46.5%、一番下げ −17.6%**。cmd に REVUP=1 と MSALES（`monthly_events.json`。しまった組に入っている）を足した。
+  - **元手だけ変えると直近が 20〜66% に動く**（土台の約0.6倍〜1.6倍の5通り。前半は 44〜55、後半は 57〜59）。直近の1つの数字で決まりを選ばない。研究の日は元手3通りで向きがそろうかも見る。
+  - **企業の行動のデータは 2026-11-20 まで**。値段だけ足しても、今の本番（スイングなし）の数字は1つも変わらない。直近を伸ばすには、開示の一覧を足す必要がある（次の仕事）。
+  - 今週の案の代わりの試し：①SOX×企業の行動の線と倍率（−5/−10/−15%×1.25/1.5/2 の9通り）。前半だけで選ぶと −5%・2倍（前半 53.2・後半 59.8・直近 65.6・一番下げ −16.6）で、直近が土台に 0.1 届かず不合格。差はどれも小さい。今の −10%・1.5倍のまま（SOX を使わないと前半 46.6 に下がる）。②取得の始まりが46日以上先の自社株買いは買わない：元手5通りとも後半が +1.9〜+2.9、前半は1回も差が出ない → 3つそろわず不合格（悪くなった期間はない）。
