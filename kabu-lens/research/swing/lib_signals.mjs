@@ -107,7 +107,8 @@ function swingSignals(stocks, bench, avoidChase = true) {
 function eventSignals(stocks, irev, irh, minTurn = 1e8) {
   const isB = t => /自己株式/.test(t) && /取得/.test(t) && /(決定|事項)/.test(t) && !/(取得状況|結果|終了|完了|経過|ToSTNeT|立会外|訂正)/.test(t)
   // SPDIV=1（12/7 本人の決定の試算）：題名に「増配」が無い特別配当・記念配当（配当予想の修正など。「剰余金の配当」の決定は除く）も増配に数える
-  const isDiv = t => (/増配/.test(t) || (process.env.SPDIV && (process.env.SPDIV === 'kinen' ? /記念配当/ : /(特別配当|記念配当)/).test(t) && !/剰余金の配当/.test(t))) && !/(減配|無配|下方|訂正)/.test(t)
+  // 12/27：本番の isDividendUpTitle と同じく、配当のすぐ後に「増額」とある題名も増配に数える
+  const isDiv = t => (/増配/.test(t) || (/配当(?:(?!及び|および|並び|ならび|業績|優待|自己株式)[^、。])*増額/.test(t) && !/減額/.test(t)) || (process.env.SPDIV && (process.env.SPDIV === 'kinen' ? /記念配当/ : /(特別配当|記念配当)/).test(t) && !/剰余金の配当/.test(t))) && !/(減配|無配|下方|訂正)/.test(t)
   const isSplit = t => /株式分割/.test(t) && !/(結果|延期|中止|訂正)/.test(t)
   const isOrder = t => /受注/.test(t) && !/(訂正|損失|取消)/.test(t)
   // WAKU=1（12/22 本人「題名が違うで外すの本当にいいの？」）：題名が「自己株式の取得枠設定」などで isB に入らない自社株買いも、
