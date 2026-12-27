@@ -660,7 +660,7 @@ function run(P) {
           const bad = !x || x.b.h === x.b.l || x.b.o > lim
           if (P.evHind && bad) continue
           const kd = e.kday && e.kind === 'divup' ? P.kdaySize ?? 1 : 1
-          plan.push({ code: e.code, e, p: P.evHind === 'open' ? x.b.o : lim, b: Math.min(maxPos, P.evTurnCap ? stocks[e.code].turn[e.i] * P.evTurnCap / 100 : Infinity) * kMul(e, P) * kd })
+          plan.push({ code: e.code, e, p: P.evHind === 'open' ? x.b.o : lim, b: Math.min(maxPos, P.evTurnCap ? stocks[e.code].turn[e.i] * P.evTurnCap / 100 : Infinity) * kMul(e, P) * (P.evVolPlan ? Math.min(1, P.evVolPlan / vol20(e)) : 1) * (P.evFlat || 1) * kd }) // evVolPlan（12/27 研究の日）：荒い株は min(1, evVolPlan ÷ 20日の1日の値動き%) 倍（evVol は evAlloc のとき上書きされて効かない）。evFlat は比べる相手（全部を同じ割合だけ小さく）
           continue
         }
         const pl = P.evAlloc ? plan.find(a => a.e === e) : null
