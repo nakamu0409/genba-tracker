@@ -445,6 +445,26 @@ function swingDaysFor(P, d) {
   }
   return P.swingDays ?? 40
 }
+// val（12/28 本人「余ったお金で20日持つ計算やってみて」）：割安な会社（PBR val.pbr 倍より下）の発表（自社株買い・増配・受注）を、1日の売買のあとに余った現金で買い、val.days 営業日目の引けまで持つ
+//   val.at：'open'＝翌日の寄り（1日の売買で買った株は除く）／'close'＝翌日の引け／'both'＝寄りで買えるものは寄り、1日の売買で買った株は引け
+//   val.pct：1銘柄の%（資金比）、val.max：合計の%。val.sell：前の夜に、次の朝の1日の売買に足りない分だけ古い順に PTS で売る（終値から val.cost% 不利。既定0.3）
+//   val.hi：PBR がこの倍以上の会社を買う（比べる相手）。1株純資産は年度末の3か月後から使う。後から分割した会社は PBR が低く見えるので除く。fin5.json（2022年ごろから）が要る
+const VAL = (() => {
+  if (!process.env.VAL) return null
+  const fin = JSON.parse(readFileSync(new URL('../fin5.json', import.meta.url), 'utf-8')), sp = {}
+  for (const f of ['../irevents.json', '../irevents2.json']) for (const [c, l] of Object.entries(JSON.parse(readFileSync(new URL(f, import.meta.url), 'utf-8')))) for (const r of l || []) if (/株式分割/.test(r.title) && !/(結果|延期|中止|訂正)/.test(r.title)) (sp[c] ||= []).push(r.date)
+  const m = new Map()
+  for (const e of D.events) {
+    if (!['buyback', 'divup', 'order'].includes(e.kind) || e.close < 80 || !fin[e.code]) continue
+    let y = null
+    for (const k of Object.keys(fin[e.code]).sort()) { const [yy, mm] = k.split('/').map(Number), from = new Date(Date.UTC(yy, mm + 3, 1)).toISOString().slice(0, 10); if (from <= e.date) y = { bps: fin[e.code][k].BPS, end: `${yy}-${String(mm).padStart(2, '0')}-01`, from } }
+    if (!y || !(y.bps > 0) || new Date(e.date) - new Date(y.from) > 390 * 864e5) continue
+    if ((sp[e.code] || []).some(d => new Date(d) > new Date(y.end) - 90 * 864e5)) continue
+    const l = m.get(e.date) || []; if (l.some(x => x.code === e.code)) continue
+    l.push({ e, code: e.code, pbr: e.close / y.bps }); m.set(e.date, l)
+  }
+  return m
+})()
 function run(P) {
   BB_SHORT = P.bbShortAdd || 0
   BB_PACE = P.bbPaceAdd || 0
@@ -531,6 +551,37 @@ function run(P) {
         const u = Math.min(etfU, need / px)
         cash += u * px
         etfU -= u
+      }
+    }
+    if (P.val?.sell && pos.some(p => p.track === 'val')) {
+      let need = 0, n = 0
+      for (const x of EV.get(pd) || []) {
+        if ((x.kday && !P.kday) || (x.kind === 'order' && !P.orders) || (x.kind === 'msales' && !P.msales) || (x.kind === 'revup' && !(P.revup && x.revPct >= (P.revMin ?? 10) && x.revPct < (P.revMax ?? 20)))) continue
+        if (x.small && !(P.smallMin && stocks[x.code].turn[x.i] >= P.smallMin && (!P.smallKinds || P.smallKinds.includes(x.kind)))) continue
+        if (evRank(x) >= 9 && !P.evAll) continue
+        if (x.kind === 'buyback' && P.bbSizeRule && bbScore(x) < 2 && !(P.bbPurpose === 'add' && bbPurposeOk(x))) continue
+        if (n++ >= P.dayMax) break
+        need += Math.min(maxPos, P.evTurnCap ? stocks[x.code].turn[x.i] * P.evTurnCap / 100 : Infinity) * kMul(x, P) * (x.kday && x.kind === 'divup' ? P.kdaySize ?? 1 : 1) * 1.05
+      }
+      if (P.bunbai) for (const r of BUNBAI.get(d) || []) need += r.price * (P.bunbaiQty ?? 100)
+      for (const q of pos.filter(p => p.track === 'val').sort((a, b) => b.held - a.held)) {
+        if (cash >= need) break
+        const st0 = stocks[q.code], pk = st0.idx.get(pd); if (pk === undefined) continue
+        close(q, st0.bars[pk].c * (1 - (P.val.cost ?? 0.3) / 100), '1日の売買のために売る'); pos = pos.filter(z => z !== q); held.delete(q.code)
+      }
+    }
+    const valBuy = at => {
+      for (const v of VAL?.get(pd) || []) {
+        if (P.val.hi ? v.pbr < P.val.hi : v.pbr >= (P.val.pbr ?? 1)) continue
+        if (pos.some(p => p.code === v.code) || (at === 'open' && held.has(v.code)) || (at === 'close' && P.val.at === 'both' && !held.has(v.code))) continue
+        const x = barOf(v.code); if (!x || x.b.h === x.b.l) continue
+        const e = v.e, lim = e.kday && e.kind === 'divup' ? 1.10 : e.kind === 'buyback' ? 1.04 : 1.02
+        if (x.b.o > e.close * lim) continue
+        const o = (at === 'open' ? x.b.o : x.b.c) * (1 + SL), used = pos.filter(p => p.track === 'val').reduce((a, p) => a + p.qty * p.last, 0)
+        const qty = Math.floor(Math.min(equityPrev * (P.val.pct ?? 20) / 100, equityPrev * (P.val.max ?? 100) / 100 - used, cash, stocks[v.code].turn[e.i] * 0.015) / o / 100) * 100
+        if (qty < 100) continue
+        cash -= qty * o; held.add(v.code)
+        pos.push({ track: 'val', code: v.code, entryDate: d, entry: o, qty, stop: 0, target: Infinity, maxDays: P.val.days ?? 20, held: at === 'open' ? 0 : 1, last: x.b.c })
       }
     }
     // 0b. 立会外分売（11/25 試算）：楽天の実績（../bunbai/rakuten.csv。分売価格と実施日の四本値）。前の夜に申し込んで現金を押さえ、当日の寄り前に分売価格で買い、
@@ -728,6 +779,7 @@ function run(P) {
       }
       }
     }
+    if (P.val && (P.val.at === 'open' || P.val.at === 'both')) valBuy('open')
     bnSell('open')
     // 2. 相場全体の急落の翌日の ETF
     if (P.tracks.etf && !held.has('ETF')) {
@@ -926,6 +978,7 @@ function run(P) {
         if (qty >= 1) { cash -= qty * o; pos.push({ track: 'holiday', code: 'ETF', entryDate: d, entry: o, qty, stop: 0, target: Infinity, maxDays: 1, held: 0, last: c }) }
       }
     }
+    if (P.val && P.val.at !== 'open') valBuy('close')
     const kd = bi.get(d)
     if (P.parkEtf && kd !== undefined) {
       const amt = cash - equityPrev * (P.parkBuffer ?? 0) / 100
@@ -981,7 +1034,8 @@ const steps = [
   ['＋つられ下げ', { avoid: true, swingR: 5, usBear: true, tracks: { ...BASE.tracks, crash: true, tsurare: true } }],
   ['＋相場全体の急落の翌日の ETF（統合版）', { avoid: true, swingR: 5, usBear: true, tracks: { ...BASE.tracks, crash: true, tsurare: true, etf: true } }]
 ]
-const PER = [['10年', {}], ['前半', { end: '2021-11-19' }], ['後半', { start: '2021-11-19', end: '2025-11-14' }], ['最後の確認', { start: '2025-11-14' }]]
+// PERS=[[名前, {start, end}], …]：期間を変える（例：会社の決算の数字がある 2022/7〜だけを見る。1つ目は全体）
+const PER = process.env.PERS ? JSON.parse(process.env.PERS) : [['10年', {}], ['前半', { end: '2021-11-19' }], ['後半', { start: '2021-11-19', end: '2025-11-14' }], ['最後の確認', { start: '2025-11-14' }]]
 if (process.env.MONTHLY) {
   // 月ごとの増減（%）を、でたらめな順番20回ぶん出す（運の幅の試算用）：MONTHLY=<cfg の JSON ファイル>
   const cfg = JSON.parse(readFileSync(process.env.MONTHLY, 'utf-8'))
