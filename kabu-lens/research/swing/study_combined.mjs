@@ -773,7 +773,7 @@ function run(P) {
         if (e.kind !== 'split' && !holdIt) dayUse += qty * o
         const cash0 = cash
         if (holdIt) pos.push({ track: e.kind, code: e.code, entryDate: d, entry: o, qty, stop: P.evStop ? o * (1 - P.evStop / 100) : 0, target: Infinity, maxDays: kdayHoldIt ? P.kdayHold : P.evHold, held: 0, last: o })
-        else if (e.kind === 'split') pos.push({ track: 'split', code: e.code, entryDate: d, entry: o, qty, stop: o * 0.92, target: Infinity, maxDays: 5, held: 0, last: o })
+        else if (e.kind === 'split') pos.push({ track: 'split', code: e.code, entryDate: d, entry: o, qty, stop: o * 0.92, target: Infinity, maxDays: P.splitDays || 5, held: 0, last: o })
         else if (P.evStop && x.b.l <= o * (1 - P.evStop / 100)) close({ track: e.kind, code: e.code, entry: o, qty }, o * (1 - P.evStop / 100) * (1 - SL), '損切り')
         // evPtsOpenSell（12/18 本人の問い：PTS で買えた日は寄りで売るほうが良い日もある？）：PTS で買った自社株買いは、寄りが終値×(1+evPtsOpenSell%) 以上ならその寄りで売る
         else if (ptsBuy && P.evPtsOpenSell !== undefined && x.b.o >= e.close * (1 + P.evPtsOpenSell / 100)) close({ track: e.kind, code: e.code, entry: o, qty }, x.b.o * (1 - SL), '寄り（PTS で買った分）')
