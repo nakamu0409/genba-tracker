@@ -448,23 +448,29 @@ function swingDaysFor(P, d) {
 // val（12/28 本人「余ったお金で20日持つ計算やってみて」）：割安な会社（PBR val.pbr 倍より下）の発表（自社株買い・増配・受注）を、1日の売買のあとに余った現金で買い、val.days 営業日目の引けまで持つ
 //   val.at：'open'＝翌日の寄り（1日の売買で買った株は除く）／'close'＝翌日の引け／'both'＝寄りで買えるものは寄り、1日の売買で買った株は引け
 //   val.pct：1銘柄の%（資金比）、val.max：合計の%。val.sell：前の夜に、次の朝の1日の売買に足りない分だけ古い順に PTS で売る（終値から val.cost% 不利。既定0.3）
-//   val.hi：PBR がこの倍以上の会社を買う（比べる相手）。1株純資産は年度末の3か月後から使う。後から分割した会社は PBR が低く見えるので除く。fin5.json（2022年ごろから）が要る
+//   val.hi：PBR がこの倍以上の会社を買う（比べる相手）。1株純資産は年度末の3か月後から使う。分割はその時の値に直す（後で分割した会社を除くと、先の情報を使うことになる）。fin5.json（2022年ごろから）が要る
 const VAL = (() => {
   if (!process.env.VAL) return null
-  const fin = JSON.parse(readFileSync(new URL('../fin5.json', import.meta.url), 'utf-8')), sp = {}
-  for (const f of ['../irevents.json', '../irevents2.json']) for (const [c, l] of Object.entries(JSON.parse(readFileSync(new URL(f, import.meta.url), 'utf-8')))) for (const r of l || []) if (/株式分割/.test(r.title) && !/(結果|延期|中止|訂正)/.test(r.title)) (sp[c] ||= []).push(r.date)
+  const fin = JSON.parse(readFileSync(new URL('../fin5.json', import.meta.url), 'utf-8')), sp = {}, SD = JSON.parse(readFileSync(new URL('../split_detail.json', import.meta.url), 'utf-8'))
+  for (const f of ['../irevents.json', '../irevents2.json']) for (const [c, l] of Object.entries(JSON.parse(readFileSync(new URL(f, import.meta.url), 'utf-8')))) for (const r of l || []) if (/株式分割/.test(r.title) && !/(結果|延期|中止|訂正)/.test(r.title)) (sp[c] ||= {})[r.date] ??= SD[`${c}|${r.date}|${r.time}`]?.ratio ?? null
   const m = new Map()
   for (const e of D.events) {
     if (!['buyback', 'divup', 'order'].includes(e.kind) || e.close < 80 || !fin[e.code]) continue
     let y = null
     for (const k of Object.keys(fin[e.code]).sort()) { const [yy, mm] = k.split('/').map(Number), from = new Date(Date.UTC(yy, mm + 3, 1)).toISOString().slice(0, 10); if (from <= e.date) y = { bps: fin[e.code][k].BPS, end: `${yy}-${String(mm).padStart(2, '0')}-01`, from } }
     if (!y || !(y.bps > 0) || new Date(e.date) - new Date(y.from) > 390 * 864e5) continue
-    if ((sp[e.code] || []).some(d => new Date(d) > new Date(y.end) - 90 * 864e5)) continue
+    // 株価は後の分割まで直してある。1株純資産は年度末の時のもの（年度末より前に発表した分割は直してある）→ 年度末の後に発表した分割の倍だけ掛けて、その時の PBR にする。倍が分からない分割があれば PBR なし
+    let k = 1; for (const [d, r] of Object.entries(sp[e.code] || {})) if (d >= y.end.slice(0, 8) + '28') k *= r ?? NaN
+    if (!(k > 0)) continue
     const l = m.get(e.date) || []; if (l.some(x => x.code === e.code)) continue
-    l.push({ e, code: e.code, pbr: e.close / y.bps }); m.set(e.date, l)
+    l.push({ e, code: e.code, pbr: e.close * k / y.bps }); m.set(e.date, l)
   }
   return m
 })()
+// evPbrLast：この倍以上の会社を後にする。evPbrLoMul：[倍, 金額の倍]＝この倍より下なら金額を変える
+// evPbrFirst（12/28）：PBR がこの倍より下の会社の発表を先に買う。evPbrHiMul：[倍, 金額の倍]＝PBR がこの倍以上なら金額をへらす（0＝買わない）。PBR が分からない会社はそのまま。どちらも VAL=1 が要る
+const PBROF = new Map([...(VAL || [])].flatMap(([d, l]) => l.map(v => [`${v.code}|${d}`, v.pbr])))
+const evPbr = e => PBROF.get(`${e.code}|${e.date}`) ?? null
 function run(P) {
   BB_SHORT = P.bbShortAdd || 0
   BB_PACE = P.bbPaceAdd || 0
@@ -654,6 +660,8 @@ function run(P) {
       if (P.evMarginFirst === 'top') evList.sort((a, b) => (mDown(a) ? 0 : 1) - (mDown(b) ? 0 : 1))
       // evAlloc（12/23 本人の問い：候補が2つ以上ある夜に、1つに集中するか2つに分けるか）：前の夜の時点で、寄指の上限の値段で株数を決めておく（本番の注文票と同じ。買えなかった分の現金は回さない）。
       //   'one'＝上から順に使えるだけ（今の本番）／'split'＝上の2つに半分ずつ・余りは上から／'reserve'＝2つ目の100株分を残して1つ目を買う
+      if (P.evPbrFirst) evList.sort((a, b) => ((evPbr(a) ?? 99) < P.evPbrFirst ? 0 : 1) - ((evPbr(b) ?? 99) < P.evPbrFirst ? 0 : 1))
+      if (P.evPbrLast) evList.sort((a, b) => ((evPbr(a) ?? 0) >= P.evPbrLast ? 1 : 0) - ((evPbr(b) ?? 0) >= P.evPbrLast ? 1 : 0))
       const plan = []
       for (const phase of P.evAlloc ? ['plan', 'buy'] : ['buy']) {
       if (phase === 'buy' && P.evAlloc) {
@@ -711,7 +719,7 @@ function run(P) {
           const bad = !x || x.b.h === x.b.l || x.b.o > lim
           if (P.evHind && bad) continue
           const kd = e.kday && e.kind === 'divup' ? P.kdaySize ?? 1 : 1
-          plan.push({ code: e.code, e, p: P.evHind === 'open' ? x.b.o : lim, b: Math.min(maxPos, P.evTurnCap ? stocks[e.code].turn[e.i] * P.evTurnCap / 100 : Infinity) * kMul(e, P) * (P.evVolPlan ? Math.min(1, P.evVolPlan / vol20(e)) : 1) * (P.evFlat || 1) * kd }) // evVolPlan（12/27 研究の日）：荒い株は min(1, evVolPlan ÷ 20日の1日の値動き%) 倍（evVol は evAlloc のとき上書きされて効かない）。evFlat は比べる相手（全部を同じ割合だけ小さく）
+          plan.push({ code: e.code, e, p: P.evHind === 'open' ? x.b.o : lim, b: Math.min(maxPos, P.evTurnCap ? stocks[e.code].turn[e.i] * P.evTurnCap / 100 : Infinity) * kMul(e, P) * (P.evVolPlan ? Math.min(1, P.evVolPlan / vol20(e)) : 1) * (P.evFlat || 1) * kd * (P.evPbrHiMul && (evPbr(e) ?? 0) >= P.evPbrHiMul[0] ? P.evPbrHiMul[1] : 1) * (P.evPbrLoMul && (evPbr(e) ?? 99) < P.evPbrLoMul[0] ? P.evPbrLoMul[1] : 1) }) // evVolPlan（12/27 研究の日）：荒い株は min(1, evVolPlan ÷ 20日の1日の値動き%) 倍（evVol は evAlloc のとき上書きされて効かない）。evFlat は比べる相手（全部を同じ割合だけ小さく）
           continue
         }
         const pl = P.evAlloc ? plan.find(a => a.e === e) : null
