@@ -918,6 +918,13 @@ export function parseKabutanMovers(html) {
   return { date: info[0] || null, as_of: info[1] || null, rows }
 }
 
+/** ストップ高の一覧から、ストップ高のまま終わった東証の株だけを返す（一時ストップ高で終値が下がった株は S の印が無い）。一覧の日付が today でなければ空 */
+export function limitUpClosed(movers, today) {
+  const m = String(movers?.date || '').match(/(\d{4})\D+(\d{1,2})\D+(\d{1,2})/)
+  if (!m || `${m[1]}-${m[2].padStart(2, '0')}-${m[3].padStart(2, '0')}` !== today) return []
+  return (movers.rows || []).filter(r => /[SＳ]/.test(r.mark || '') && isTseCode(r.code))
+}
+
 // 危険度ごとの、過去の結果（kabu-lens/research/day/。後場の寄り付きで買って引けで売った場合）
 const CHASE_HISTORY = {
   LOW: { share_pct: 75, avg_pct: 0.02, win_rate_pct: 49, drop3_pct: 4, drop5_pct: 1, bad_decile_pct: -1.9, avg_worst_dip_pct: -1.4 },
@@ -6325,7 +6332,21 @@ async function main() {
         want.set(x.code, { name: String(x.title).split('、')[0] || x.code, kind: 'revup', revise_pct: pct })
       }
     } catch { /* 株探が取れなくても続ける */ }
-    const res = await fetchPts([...want.keys()].slice(0, 40), { ranking: true })
+    // 12/30 本人と決定（記録だけ）：ストップ高で終わった株。夜の PTS で売るのと翌朝の寄りで売るのを比べる。一覧は今日の分だけなので、過去の日付では取らない
+    const limitUp = new Set()
+    if (!d || d === now.toISOString().slice(0, 10).replace(/-/g, '')) {
+      try {
+        for (let pg = 1; pg <= 3; pg++) {
+          const m = parseKabutanMovers(await fetchText(`https://kabutan.jp/warning/?mode=3_1&market=0&capitalization=-1&stc=&stm=0&page=${pg}`))
+          for (const r of limitUpClosed(m, now.toISOString().slice(0, 10))) {
+            limitUp.add(r.code)
+            if (!want.has(r.code)) want.set(r.code, { name: r.name, kind: 'limit_up' })
+          }
+          if (m.rows.length < 15) break
+        }
+      } catch { /* 取れなくても続ける */ }
+    }
+    const res = await fetchPts([...want.keys()].slice(0, 60), { ranking: true })
     for (const r of (res.ranking?.up?.rows || []).filter(x => (x.volume || 0) >= 10000 && isTseCode(x.code)).slice(0, 15)) {
       if (!want.has(r.code)) want.set(r.code, { name: r.name, kind: 'pts_up', close: r.close, pts: r.pts_price })
     }
@@ -6336,7 +6357,7 @@ async function main() {
     for (const [code, w] of want) {
       const x = q.get(code)
       const close = x?.price ?? w.close ?? null, pts = x?.pts_price ?? w.pts ?? null
-      rows.push({ doc_id: `${date}-${code}`, code, name: x?.name || w.name, kind: w.kind, ...(w.revise_pct != null ? { revise_pct: w.revise_pct } : {}), close, pts, pts_time: x?.pts_time ?? null, pts_pct: close && pts ? Math.round((pts / close - 1) * 10000) / 100 : null })
+      rows.push({ doc_id: `${date}-${code}`, code, name: x?.name || w.name, kind: w.kind, ...(limitUp.has(code) ? { limit_up: true } : {}), ...(w.revise_pct != null ? { revise_pct: w.revise_pct } : {}), close, pts, pts_time: x?.pts_time ?? null, pts_pct: close && pts ? Math.round((pts / close - 1) * 10000) / 100 : null })
     }
     console.log(JSON.stringify({ date, slot, field: 's' + slot.replace(':', ''), note: '株探の PTS は15分以上遅れ。翌日の夜に --now <コード> の open・high・low・price（引け後は終値）を next_open・next_high・next_low・next_close として足す', rows }, null, 2))
     return
