@@ -2376,3 +2376,12 @@ describe('limitUpClosed（ストップ高のまま終わった株）', () => {
     expect(limitUpClosed(null, '2026-12-30')).toEqual([])
   })
 })
+
+describe('cashNow の countFrozen（放置の保有も資金に数える）', () => {
+  it('true のときだけ、放置の保有の時価を資金に足す', () => {
+    const t = [{ id: 'f', status: 'open', frozen: true, date: '2026-11-01', entry: 200, last: 150, qty: 100 }]
+    const st = { cashBase: 100000, cashBaseAt: '2026-11-20', maxPosPct: 50 }
+    expect(cashNow(st, t)).toMatchObject({ capital: 100000, frozenValue: 15000 })
+    expect(cashNow({ ...st, countFrozen: true }, t)).toMatchObject({ cash: 100000, capital: 115000, pos_cap: 57500 })
+  })
+})

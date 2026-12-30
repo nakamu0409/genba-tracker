@@ -3317,7 +3317,7 @@ export function lowExit(next, entry, { tp = 5, sl = 8, exitM = 780 } = {}) {
  * 基準の日（cashBaseAt。その日の大引けまでの売買は cashBase に入っている）から後の売買で、今の現金と資金を出す。手数料は0（楽天のゼロコース）。
  * trades: [{id, date, entry, qty, status, exit, exitDate, last}]。買いは date が基準の日より後、売りは exitDate が基準の日より後のものを足し引きする。
  * status が skipped・plan の記録は数えない。entry・exit・qty が数でない記録は unknown に入れる（推測で埋めない）
- * 返り値 {cash, capital（現金＋放置していない保有の時価）, invested, frozenValue, since, moves: [{date, id, kind, amount}], unknown: [id]}
+ * 返り値 {cash, capital（現金＋放置していない保有の時価。countFrozen なら放置の保有も）, invested, frozenValue, since, moves: [{date, id, kind, amount}], unknown: [id]}
  */
 /**
  * 基準の日より後の売りで引かれる（戻る）税金。特定口座の源泉徴収 20.315%（12/22 楽天の実現損益と買付余力で確かめた。差は47円）。
@@ -3383,11 +3383,11 @@ export function cashNow(settings, trades) {
   moves.sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0))
   const tax = taxSince(settings, trades, since)
   cash -= tax
-  // 本人が放置すると決めた保有（frozen）は、資金に数えない（1回の損失の上限などの計算に入れないため）。frozenValue に別に出す
+  // 本人が放置すると決めた保有（frozen）は、frozenValue に別に出す。資金に数えるのは settings.countFrozen が true のときだけ（12/31 本人と決定で本番は数える）
   const val = t => (ok(t.last) ? t.last : t.entry || 0) * (t.qty || 0)
   const invested = trades.filter(t => t.status === 'open' && !t.frozen).reduce((s, t) => s + val(t), 0)
   const frozenValue = trades.filter(t => t.status === 'open' && t.frozen).reduce((s, t) => s + val(t), 0)
-  const capital = Math.round(cash + invested)
+  const capital = Math.round(cash + invested + (settings.countFrozen === true ? frozenValue : 0))
   // 資金の一番高いときからの下げ（11/21 本人と決定：ddStopPct（既定25）%以上下げたら、新しい買いを止めて見直す）。入金したら capitalPeak にも同じ額を足す
   const capitalPeak = Math.max(ok(settings.capitalPeak) ? settings.capitalPeak : capital, capital)
   const drawdown_pct = round((capital / capitalPeak - 1) * 100, 1)
