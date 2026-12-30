@@ -2857,6 +2857,20 @@ const band = (v, edges, labels) => {
   return labels[labels.length - 1]
 }
 
+/** 記録帳の道具が as_file で残すファイル（1行に1件の {id, data, version}。前後に説明の行がある）を、[{...data, id}] にする */
+export function parseDbLines(text) {
+  return String(text).split('\n').flatMap((l) => {
+    try { const d = JSON.parse(l); return d && d.id && d.data ? [{ ...d.data, id: d.id }] : [] } catch { return [] }
+  })
+}
+
+/** まだ決着していない候補の記録に、--evaluate の結果（今の値段など）を重ねる。決着した記録と、error の行は変えない */
+export function overlayProgress(records, results) {
+  const by = new Map(results.filter(r => r && r.id && !r.error && ['PENDING', 'OPEN'].includes(r.status)).map(r => [r.id, r]))
+  for (const r of records) if (['PENDING', 'OPEN'].includes(r.status) && by.has(r.id)) Object.assign(r, by.get(r.id))
+  return records
+}
+
 /** 決着した買い候補（status が TARGET / STOPPED / TIME_EXIT）を、いろいろな分け方で集計する */
 export function signalsReport(records) {
   const done = records.filter(r => ['TARGET', 'STOPPED', 'TIME_EXIT'].includes(r.status) && ok(r.r))
@@ -5335,6 +5349,22 @@ export function tradeCard(t, bars) {
   return out
 }
 
+/**
+ * 買った時の印（12/31）。記録帳の「自動で探したクセ」が使う。from_open＝その日の寄りから何%の所で買ったか（日中に買った分だけ）、
+ * oku＝買う前の日までの20日の売買代金の平均（億円）。読めないものは入れない
+ */
+export function buyMark(t, bars) {
+  const out = {}
+  const at = bars.findIndex(b => b.date >= t.date)
+  if (at < 0 || !(t.entry > 0)) return out
+  const text = t.fills ? String(t.fills).split(/売り/)[0] : `${t.reason || ''} ${t.note || ''}`
+  const b = bars[at]
+  if (b.date === t.date && b.o > 0 && !/PTS|夜/.test(text) && t.entry >= b.l * 0.998 && t.entry <= b.h * 1.002) out.from_open = round((t.entry / b.o - 1) * 100, 1)
+  const past = bars.slice(Math.max(0, at - 20), at)
+  if (past.length === 20) out.oku = round(past.reduce((a, x) => a + x.c * x.v, 0) / 20 / 1e8, 2)
+  return out
+}
+
 export async function fetchYahoo(ticker, range = '3y') {
   const url = `https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(ticker)}?range=${range}&interval=1d`
   try {
@@ -5513,11 +5543,15 @@ async function main() {
     const rows = []
     const errors = []
     const cache = {}
-    await Promise.all([...new Set(list.map(t => t.code))].map(async c => {
+    const done = all.filter(t => t.status === 'closed' && t.date)
+    await Promise.all([...new Set(done.map(t => t.code))].map(async c => {
       try { cache[c] = (await fetchYahoo(`${c}.T`, '6mo')).bars } catch { errors.push(c) }
     }))
     for (const t of list) if (cache[t.code]) rows.push(tradeCard(t, cache[t.code]))
-    console.log(JSON.stringify({ made_at: new Date().toISOString(), from, rows, errors }, null, 1))
+    // marks＝全部の売り終わった売買（放置の銘柄も入れる）の、買った時の印。「コード|買った日」ごと（同じ日に何回も買ったら最初の1つ）
+    const marks = {}
+    for (const t of done) if (cache[t.code] && !marks[`${t.code}|${t.date}`]) marks[`${t.code}|${t.date}`] = buyMark(t, cache[t.code])
+    console.log(JSON.stringify({ made_at: new Date().toISOString(), from, rows, marks, errors }, null, 1))
     return
   }
   if (args.includes('--cash-now')) {
@@ -5575,14 +5609,19 @@ async function main() {
   }
   if (args.includes('--signals-report')) {
     // 本体：配列の JSON か、ArtifactData の out_dir（1件1ファイル。ファイル名が id）。--also：まとめた記録（archive の doc）のフォルダかファイル
-    const walk = d => (statSync(d).isDirectory() ? readdirSync(d).filter(n => !n.startsWith('.')).flatMap(n => walk(`${d}/${n}`)) : d.endsWith('.json') ? [d] : [])
+    // db_query・db_list の as_file で残る .txt（1行に1件の {id, data, …}）も、そのまま読める（12/31）
+    const walk = d => (statSync(d).isDirectory() ? readdirSync(d).filter(n => !n.startsWith('.')).flatMap(n => walk(`${d}/${n}`)) : /\.(json|txt)$/.test(d) ? [d] : [])
     const load = p => walk(p).flatMap((fp) => {
+      if (fp.endsWith('.txt')) return parseDbLines(readFileSync(fp, 'utf-8')).flatMap(x => (Array.isArray(x.records) ? x.records : [x]))
       const x = JSON.parse(readFileSync(fp, 'utf-8'))
       return Array.isArray(x) ? x : Array.isArray(x.records) ? x.records : [{ ...x, id: x.id || fp.split('/').pop().replace(/\.json$/, '') }]
     })
     const all = load(args[args.indexOf('--signals-report') + 1])
     const ai = args.indexOf('--also')
-    if (ai >= 0) for (const p of args.slice(ai + 1).filter(a => !a.startsWith('--'))) all.push(...load(p))
+    if (ai >= 0) for (const p of args.slice(ai + 1)) { if (p.startsWith('--')) break; all.push(...load(p)) }
+    // --progress <--evaluate の出力>：持っている途中の候補の今の値段を、記録に書かずにここで重ねる（12/31。毎晩 約750件の書き込みで、後ろの手順が抜けたため）
+    const pi = args.indexOf('--progress')
+    if (pi >= 0) overlayProgress(all, JSON.parse(readFileSync(args[pi + 1], 'utf-8')))
     const seen = new Set()
     console.log(JSON.stringify(signalsReport(all.filter(r => !r.id || (seen.has(r.id) ? false : seen.add(r.id)))), null, 2))
     return

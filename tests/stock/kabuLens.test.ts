@@ -6,7 +6,7 @@ import { isWakuTitle, wakuCheck, parseMonthlyOrderPdf, eventGrade as eventGrade2
   contentCapHow,
   closeProvisional,
   buybackPeriod,
-  parseBuybackPdf, evAiScore, EVAI, halfOrder, pickReaction, drawdownStop, nikkeiFutBrief, pickYutaiEnd, isPreHoliday, nextTradingDate, crashSignal, worldBrief, parseTanshin, cashNow, healthCheck, prevTradingDate, taxSince, surgePullback, archiveMerge, lowExit, marksOutcomes, mergeMarks, nextDayOutcome, mergeNextDay, parseKabutanFinance, splitFiveMin, paperNew, paperStep, pickSwingToSell, keepEventRow, paperSummary, paperInputOf, paperInputFromFive, paperReplay, isBuybackTitle, tickFloor, tickCeil, pickBuybacks, buybackScore, pickEvents, isDividendUpTitle, isSplitTitle, earningsMomentum, intradayWideDay, mergeIntradayWide, intradayReplay, intradayView, intradayContext, intradayOutcome, mergeIntradayStats, parseDilution, summarizeDilution, afternoonResult, returnCorrelation, candidateRow, signalsReport, consideredOutcome, mergeConsideredStats, summarizeConsideredStats, estimateNextEarnings, parseIrbankHistory, parseMatsuiRanking, parseTdnetList, tagTdnet, kessanOutcome, mergeKessanStats, summarizeKessanStats, classifyKessan, parseKabutanKessanList, businessDaysBetween, parseKabutanEarningsDate, preTradeCheck, analyze, atr, backtest, chaseFeatures, chaseRisk, dipRisk, mergeMoverStats, parseKabutanNews, summarizeMoverStats, ema, evaluateSignal, isTseCode, limitUpClosed, parseKabutanMovers, parseKabutanRanking, parseKabutanStock, parseYahoo, parseYahooNow, percentRank, rma, rsi, sma, summarize, tradeCard, isMonthlySalesTitle, monthlyReportMonth, parseMonthlySalesTable, monthlySalesChange, monthlySalesEvent, mergeMonthlyReads } from '../../.claude/scripts/kabu-lens.mjs'
+  parseBuybackPdf, evAiScore, EVAI, halfOrder, pickReaction, drawdownStop, nikkeiFutBrief, pickYutaiEnd, isPreHoliday, nextTradingDate, crashSignal, worldBrief, parseTanshin, cashNow, healthCheck, prevTradingDate, taxSince, surgePullback, archiveMerge, lowExit, marksOutcomes, mergeMarks, nextDayOutcome, mergeNextDay, parseKabutanFinance, splitFiveMin, paperNew, paperStep, pickSwingToSell, keepEventRow, paperSummary, paperInputOf, paperInputFromFive, paperReplay, isBuybackTitle, tickFloor, tickCeil, pickBuybacks, buybackScore, pickEvents, isDividendUpTitle, isSplitTitle, earningsMomentum, intradayWideDay, mergeIntradayWide, intradayReplay, intradayView, intradayContext, intradayOutcome, mergeIntradayStats, parseDilution, summarizeDilution, afternoonResult, returnCorrelation, candidateRow, signalsReport, overlayProgress, parseDbLines, consideredOutcome, mergeConsideredStats, summarizeConsideredStats, estimateNextEarnings, parseIrbankHistory, parseMatsuiRanking, parseTdnetList, tagTdnet, kessanOutcome, mergeKessanStats, summarizeKessanStats, classifyKessan, parseKabutanKessanList, businessDaysBetween, parseKabutanEarningsDate, preTradeCheck, analyze, atr, backtest, chaseFeatures, chaseRisk, dipRisk, mergeMoverStats, parseKabutanNews, summarizeMoverStats, ema, evaluateSignal, isTseCode, limitUpClosed, parseKabutanMovers, parseKabutanRanking, parseKabutanStock, parseYahoo, parseYahooNow, percentRank, rma, rsi, sma, summarize, tradeCard, buyMark, isMonthlySalesTitle, monthlyReportMonth, parseMonthlySalesTable, monthlySalesChange, monthlySalesEvent, mergeMonthlyReads } from '../../.claude/scripts/kabu-lens.mjs'
 
 type Bar = { date: string, o: number, h: number, l: number, c: number, v: number }
 
@@ -2261,6 +2261,32 @@ describe('healthCheck（12/22：仕組みの自己点検）', () => {
     db.trades.push({ id: 'pts', date: '2026-12-23', status: 'open', entry: 1, qty: 1, rule: 'yes', style: 'day' })
     db.settings.main.cash = 999
     expect(ids(db)).toEqual([])
+  })
+})
+
+describe('parseDbLines（as_file のファイル）', () => {
+  it('説明の行と壊れた行を飛ばし、id と中身だけにする', () => {
+    expect(parseDbLines('{"notice":"x"}\n{"id":"a","data":{"r":1},"version":3}\n<x>\n\n')).toEqual([{ id: 'a', r: 1 }])
+  })
+})
+
+describe('overlayProgress（候補の途中経過を重ねる）', () => {
+  it('持っている途中の記録だけに重ね、決着した記録と error の行は変えない', () => {
+    const recs = [{ id: 'a', status: 'PENDING', kind: 'GAP' }, { id: 'b', status: 'TARGET', r: 2 }, { id: 'c', status: 'OPEN', last: 5 }]
+    overlayProgress(recs, [{ id: 'a', status: 'OPEN', last: 110 }, { id: 'b', status: 'OPEN', r: 0 }, { id: 'c', error: 'x' }])
+    expect(recs).toEqual([{ id: 'a', status: 'OPEN', last: 110, kind: 'GAP' }, { id: 'b', status: 'TARGET', r: 2 }, { id: 'c', status: 'OPEN', last: 5 }])
+  })
+})
+
+describe('buyMark（買った時の印）', () => {
+  const bars = Array.from({ length: 21 }, (_, i) => ({ date: `2026-12-${String(i + 1).padStart(2, '0')}`, o: 100, h: 110, l: 95, c: 100, v: 2e6 }))
+  it('日中に買った分だけ、寄りからの%を出す。夜・値幅の外は出さない', () => {
+    expect(buyMark({ date: '2026-12-21', entry: 105, fills: '買い 100@105（東証）。売り 100@106（PTS）' }, bars)).toEqual({ from_open: 5, oku: 2 })
+    expect(buyMark({ date: '2026-12-21', entry: 105, fills: '買い 100@105（PTS）' }, bars)).toEqual({ oku: 2 })
+    expect(buyMark({ date: '2026-12-21', entry: 120 }, bars)).toEqual({ oku: 2 })
+  })
+  it('日足が足りないときは売買代金を出さない', () => {
+    expect(buyMark({ date: '2026-12-05', entry: 97 }, bars)).toEqual({ from_open: -3 })
   })
 })
 
